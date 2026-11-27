@@ -10,11 +10,12 @@ use serde::{Deserialize, Serialize};
 ///
 /// The app runs single-threaded per process (wasm or main thread), so a
 /// plain clock read is all token-expiry checks need.
+///
+/// Uses `chrono` instead of `std::time`: `SystemTime` is not implemented on
+/// `wasm32-unknown-unknown`, which panics at runtime ("time not implemented on
+/// this platform"). `chrono::Utc::now()` has a WASM implementation.
 pub fn now_epoch_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    chrono::Utc::now().timestamp()
 }
 
 /// A live GoTrue session: the tokens plus the minimum user data the UI needs.

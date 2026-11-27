@@ -27,6 +27,7 @@ pub struct FakeAuth {
     pub sign_up: Mutex<Option<Result<SignUpOutcome, AuthError>>>,
     pub sign_in: Mutex<Option<Result<Session, AuthError>>>,
     pub restore: Mutex<Option<Result<Option<Session>, AuthError>>>,
+    pub restore_sync: Mutex<Option<Option<Session>>>,
     pub sign_out_err: Mutex<Option<AuthError>>,
     pub pkce: Mutex<Option<Result<Session, AuthError>>>,
 }
@@ -38,6 +39,7 @@ impl Clone for FakeAuth {
             sign_up: Mutex::new(self.sign_up.lock().unwrap().clone()),
             sign_in: Mutex::new(self.sign_in.lock().unwrap().clone()),
             restore: Mutex::new(self.restore.lock().unwrap().clone()),
+            restore_sync: Mutex::new(self.restore_sync.lock().unwrap().clone()),
             sign_out_err: Mutex::new(self.sign_out_err.lock().unwrap().clone()),
             pkce: Mutex::new(self.pkce.lock().unwrap().clone()),
         }
@@ -95,6 +97,18 @@ impl AuthService for FakeAuth {
             Some(r) => ready(r),
             None => ready(Ok(self.stored.lock().unwrap().clone())),
         }
+    }
+
+    fn restore_session_sync(&self) -> Option<Session> {
+        // Prefer an explicit override; otherwise fall back to the stored
+        // session (offline-first: no network, no refresh — matches the boot
+        // path which must never block on I/O).
+        self.restore_sync
+            .lock()
+            .unwrap()
+            .clone()
+            .flatten()
+            .or_else(|| self.stored.lock().unwrap().clone())
     }
 
     fn sign_out(&self) -> BoxFuture<'_, Result<(), AuthError>> {

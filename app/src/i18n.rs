@@ -25,6 +25,7 @@ pub const AUTH_OR: &str = "ou";
 pub const AUTH_LOADING: &str = "Carregando...";
 pub const AUTH_SWITCH_TO_SIGNUP: &str = "Não tem conta? Criar";
 pub const AUTH_SWITCH_TO_SIGNIN: &str = "Já tem conta? Entrar";
+pub const AUTH_FORGOT_PASSWORD: &str = "Esqueceu a senha?";
 
 // Wizard
 pub const WIZARD_TITLE_1: &str = "Novo veículo — 1 de 2";

@@ -77,6 +77,15 @@ pub trait AuthService: Send + Sync {
     /// means "no stored session".
     fn restore_session(&self) -> BoxFuture<'_, Result<Option<Session>, AuthError>>;
 
+    /// Restore the persisted session *synchronously* (offline-first, no network
+    /// I/O). The boot effect calls this instead of `restore_session` on first
+    /// paint: the 0.8-alpha runtime drops a spawned task before its first
+    /// await, so an async restore would leave the app on the splash forever.
+    /// This reads the stored session and returns it without touching the
+    /// network — a fresh token never needs a refresh here. `Ok(None)` means
+    /// "no stored session" (go straight to the login screen).
+    fn restore_session_sync(&self) -> Option<Session>;
+
     /// Clear the session locally (and best-effort revoke remotely).
     fn sign_out(&self) -> BoxFuture<'_, Result<(), AuthError>>;
 

@@ -4,8 +4,8 @@
 title = "Das Auto"
 
 [web.resource]
-style = []
+style = ["main.css"]
 script = []
 
 [web.resource.dev]
-script = []
+script = ["SETUP_INSTRUCTIONS.md", "SUPABASE_SETUP.md"]

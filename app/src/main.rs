@@ -18,11 +18,11 @@ use dasauto_core::entities::{Expense, FuelType, Vehicle};
 use dasauto_core::session::Profile;
 #[cfg(target_arch = "wasm32")]
 use dasauto_core::store::LocalStore;
-#[cfg(target_arch = "wasm32")]
-use std::sync::Arc;
 use dasauto_core::Uuid;
 use dioxus::prelude::*;
 use home::HomeScreen;
+#[cfg(target_arch = "wasm32")]
+use std::sync::Arc;
 use wizard::wizard_screen;
 
 #[cfg(target_arch = "wasm32")]
@@ -68,7 +68,9 @@ fn parse_money(raw: &str) -> Result<i64, String> {
     let padded = format!(
         "{}{:>2}",
         frac_digits,
-        "00".chars().take(2 - frac_digits.len().min(2)).collect::<String>()
+        "00".chars()
+            .take(2 - frac_digits.len().min(2))
+            .collect::<String>()
     )
     .trim_end()
     .to_string();
@@ -128,14 +130,16 @@ fn save_expense(
     let user_id: Uuid = match profile.read().as_ref() {
         Some(p) => p.id.parse().unwrap_or_else(|_| Uuid::new_v4()),
         None => {
-            form.error.set(Some("Sessão encerrada — entre novamente".to_string()));
+            form.error
+                .set(Some("Sessão encerrada — entre novamente".to_string()));
             return;
         }
     };
     let vehicle_id = match vehicles.read().first() {
         Some(v) => v.id,
         None => {
-            form.error.set(Some("Cadastre um veículo primeiro".to_string()));
+            form.error
+                .set(Some("Cadastre um veículo primeiro".to_string()));
             return;
         }
     };
@@ -154,7 +158,11 @@ fn save_expense(
             amount_cents: cents,
             occurred_on,
             odometer_km,
-            location: if location.is_empty() { None } else { Some(location) },
+            location: if location.is_empty() {
+                None
+            } else {
+                Some(location)
+            },
             notes: None,
             deleted_at: None,
             created_at: now,
@@ -183,7 +191,10 @@ fn delete_expense(
 ) {
     let svc = app.expenses.clone();
     spawn(async move {
-        if dasauto_core::api::ExpenseService::remove(svc.as_ref(), id).await.is_ok() {
+        if dasauto_core::api::ExpenseService::remove(svc.as_ref(), id)
+            .await
+            .is_ok()
+        {
             load_expenses(app, expenses, banner);
         }
     });
@@ -201,7 +212,11 @@ fn load_expenses(
     spawn(async move {
         match dasauto_core::api::ExpenseService::list(svc.as_ref()).await {
             Ok(rows) => {
-                expenses.set(rows.into_iter().filter(|e| e.deleted_at.is_none()).collect());
+                expenses.set(
+                    rows.into_iter()
+                        .filter(|e| e.deleted_at.is_none())
+                        .collect(),
+                );
             }
             Err(e) => {
                 banner.set(Some(Banner::SyncFailed(repo_error_text(&e))));
@@ -288,10 +303,15 @@ fn App() -> Element {
         let vehicles = vehicles;
         let syncing = syncing;
         let active_tab = active_tab;
-        spawn(async move {
-            // 1) Google PKCE callback (web redirect lands here).
-            #[cfg(target_arch = "wasm32")]
-            if let Some((code, verifier)) = take_pkce_callback(&backend().store) {
+        // The restore path is the only async work on boot: the 0.8-alpha
+        // runtime drops a spawned task before its first await, which froze
+        // the app on the splash for every persisted session. So the restore is
+        // offline-first and synchronous (no network I/O) and runs on the first
+        // paint; only the genuine network exchange (PKCE callback) is spawned.
+        // 1) Google PKCE callback (web redirect lands here).
+        #[cfg(target_arch = "wasm32")]
+        if let Some((code, verifier)) = take_pkce_callback(&backend().store) {
+            spawn(async move {
                 match backend().auth.exchange_pkce(&code, &verifier).await {
                     Ok(s) => {
                         enter_home(
@@ -310,32 +330,29 @@ fn App() -> Element {
                         stage.set(Stage::NoAuth);
                     }
                 }
+            });
+        }
+        // 2) Persisted session: synchronous, offline-first restore (no network
+        //    I/O). A fresh token never needs a refresh here; `None` means go
+        //    straight to the login screen. This completes on first paint.
+        match backend().auth.restore_session_sync() {
+            Some(s) => {
+                enter_home(
+                    &backend(),
+                    s,
+                    stage_b,
+                    active_tab,
+                    profile,
+                    vehicles,
+                    syncing,
+                    banner_b,
+                );
             }
-            // 2) Persisted session.
-            match backend().auth.restore_session().await {
-                Ok(Some(s)) => {
-                    enter_home(
-                        &backend(),
-                        s,
-                        stage_b,
-                        active_tab,
-                        profile,
-                        vehicles,
-                        syncing,
-                        banner_b,
-                    );
-                }
-                // No persisted session: go straight to the login screen
-                // (previously the stage stayed Booting forever here).
-                Ok(None) => {
-                    stage.set(Stage::NoAuth);
-                }
-                Err(e) => {
-                    banner.set(Some(Banner::SyncFailed(auth_error_text(&e))));
-                    stage.set(Stage::NoAuth);
-                }
+            // No persisted session.
+            None => {
+                stage.set(Stage::NoAuth);
             }
-        });
+        }
     });
 
     // ---- expenses: refresh whenever the tab is shown ------------------------
@@ -679,5 +696,3 @@ fn App() -> Element {
         }
     }
 }
-
-

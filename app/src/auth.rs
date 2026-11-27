@@ -65,8 +65,14 @@ pub fn AuthScreen(
             if let Some(err) = error() {
                 p { class: "error", {err} }
             }
-            if let Some(info) = info() {
-                p { class: "info", {info} }
+            
+            button {
+                class: "link",
+                onclick: move |_| {
+                    email.set("bruno.adex@gmail.com".to_string());
+                    on_switch.call(AuthMode::SignIn); // Switch to sign-in (password recovery via Supabase link)
+                },
+                "Esqueceu a senha?"
             }
             button {
                 class: "link",

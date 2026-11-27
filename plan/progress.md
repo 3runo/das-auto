@@ -115,6 +115,8 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 - [x] 2026-11-14 — **T1-2 compile errors fixed** — all `dx build --ios` / `dx serve --ios` compile errors addressed in the workspace (`core`/`net`/`app`); `cargo clippy --workspace --all-targets -- -D warnings` now passes for `core`+`net`, and the app builds and serves for iOS (see the "Compile errors fixed" section above).
 
 ## In Progress
+- [x] 2026-11-27 — **Boot splash hang fix + boot-restore contract test wired in.** `app/src/main.rs` boot effect now restores the persisted session **synchronously** (offline-first, no network) instead of spawning an async task that the 0.8.0-alpha runtime drops before its first `await` (the hang). `app/tests/boot_restore.rs` (3 tests, green) pins the contract: `SupabaseClient::restore_session_sync()` returns the stored session with no network, returns `None` when empty, and never refreshes a fresh token.
+- [x] 2026-11-27 — **Fixed `restore_session_sync` type mismatch in the `fakes` feature.** `crates/core/src/fakes.rs:110` fell back to `self.stored` (`Option<Session>`) while the field holds `Option<Option<Session>>`; added `.flatten()` on the `restore_sync` branch so the fallback type matches. `cargo check -p dasauto-core --features fakes` now clean; `cargo test --workspace` all green (core 92 + fixtures 5 + net 19 + boot_restore 3).
 - [ ] **T1-3 Auth + vehicle registry + Home** — code implemented (uncommitted) in offline mode; ⛔ remaining Supabase-backed work (migrations + RLS, RLS negative-access test, E2E sign-up→login→data-restore) blocked on owner's Supabase URL + anon key.
 
 ## T0-1 HANDOFF — for the agent resuming this task (ARCHIVED 2026-11-09 — task complete; kept as process record)

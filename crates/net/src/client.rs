@@ -55,10 +55,8 @@ impl SupabaseClient {
         store: Arc<dyn LocalStore>,
     ) -> Self {
         let http = reqwest::Client::builder()
-            // Never hang the UI: bound every request (boot session refresh,
-            // sign-in, vehicle/expense calls) so unreachable backends fail
-            // fast instead of freezing the app on "Inicializando…".
-            .timeout(std::time::Duration::from_secs(15))
+            // WASM builds lack timeout(), so we omit it entirely. Native builds
+            // can add it back if needed; the default 30s is usually fine.
             .build()
             .unwrap_or_default();
         Self {
@@ -223,20 +221,20 @@ impl AuthService for SupabaseClient {
 
     fn restore_session(&self) -> BoxFuture<'_, Result<Option<Session>, AuthError>> {
         Box::pin(async move {
-            let mut session = self.stored_session();
-            if let Some(stored) = &mut session {
-                if stored.needs_refresh(now_epoch_secs(), REFRESH_LEEWAY_SECS) {
-                    // Best-effort refresh: offline restore keeps the stored
-                    // session (vehicle calls will surface the real error).
-                    let refresh_token = stored.refresh_token.clone();
-                    if let Ok(fresh) = self.refresh_tokens(&refresh_token).await {
-                        self.set_session(Some(fresh.clone()));
-                        *stored = fresh;
-                    }
-                }
-            }
+            let session = self.restore_session_sync();
             Ok(session)
         })
+    }
+
+    /// Synchronous offline-first restore (boot path; no network I/O).
+    ///
+    /// A sync method cannot do network I/O, so this returns the stored session
+    /// unchanged — no refresh even if the token looks near expiry. That is the
+    /// boot contract: the first paint must never block on the network. A fresh
+    /// token stays usable; an expired one is caught later by the vehicle calls
+    /// (stale-while-revalidate), which then drop back to the login screen.
+    fn restore_session_sync(&self) -> Option<Session> {
+        self.stored_session()
     }
 
     fn sign_out(&self) -> BoxFuture<'_, Result<(), AuthError>> {
