@@ -261,22 +261,26 @@ fn current_origin() -> String {
 fn App() -> Element {
     let backend = use_memo(AppBackend::make);
 
-    // T1-3 boot, computed synchronously: the first paint never waits on an
-    // async task (the 0.8-alpha mobile runtime can leave spawned tasks
-    // pending, which froze the app on the splash). Only a *persisted*
-    // session needs the async restore path (splash → home); a fresh store
-    // goes straight to the login screen.
-    let mut stage = Signal::new(if backend().has_saved_session {
-        Stage::Booting
-    } else {
-        Stage::NoAuth
+    // T1-3 boot. NOTE: these MUST be `use_signal` (hooks), not bare
+    // `Signal::new` — a signal constructed in the render body is recreated
+    // on every re-render, so `stage` would reset to its initial value and
+    // the app would freeze on the login screen / "Inicializando…" splash.
+    // The first paint never waits on an async task: only a *persisted*
+    // session needs the restore path (splash → home); a fresh store goes
+    // straight to the login screen.
+    let mut stage = use_signal(|| {
+        if backend().has_saved_session {
+            Stage::Booting
+        } else {
+            Stage::NoAuth
+        }
     });
-    let mut active_tab = Signal::new(Tab::Home);
+    let mut active_tab = use_signal(|| Tab::Home);
     let vehicles = use_signal(Vec::new);
     let profile = use_signal(|| None::<Profile>);
     let syncing = use_signal(|| false);
     let mut banner = use_signal(|| None::<Banner>);
-    let mut auth_mode = Signal::new(AuthMode::SignIn);
+    let mut auth_mode = use_signal(|| AuthMode::SignIn);
     let auth_email = use_signal(String::new);
     let auth_password = use_signal(String::new);
     let auth_busy = use_signal(|| false);
