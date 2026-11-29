@@ -1,108 +1,1417 @@
-/* Minimal Tailwind setup for iPhone/small devices */
-@import "tailwindcss";
+/*
+ * Das Auto — iOS WebView Design System
+ * =======================================
+ *
+ * A complete CSS design system for the Das Auto mobile application.
+ * Target: iOS webview (WASM via Dioxus/Tao)
+ *
+ * Design Language: Minimalist / Modern (from plan.md §8)
+ * - Light-first theme with deep green accent
+ * - 8pt spacing grid, card-based layout
+ * - Stripe/Linear aesthetics — dense but airy
+ *
+ * Usage in Dioxus rsx!:
+ *   .card { background: var(--surface); ... }
+ *   .button-primary { background: var(--accent-primary); ... }
+ */
+
+/* ==========================================================================
+ * 1. CSS Custom Properties (Design Tokens)
+ * ========================================================================== */
 
 :root {
-  color-scheme: dark;
+  /* ========== Core Palette ========== */
+
+  /* Backgrounds — iOS webview needs light-first per plan.md §8 */
+  --bg-primary: #F7F7F5;
+  /* Main app background (warm off-white) */
+  --bg-secondary: #F0F0ED;
+  /* Alternating rows/cards */
+  --surface: #FFFFFF;
+  /* Card/panel backgrounds */
+  --surface-alt: #FAFAF9;
+  /* Slightly warm surface for hierarchy */
+
+  /* Borders & dividers */
+  --border-subtle: #E5E5E5;
+  /* 1px borders between surfaces */
+  --border-medium: #D1D1D1;
+  /* Card separators, groupings */
+  --border-focus: var(--accent-primary);
+  /* Focus indicator */
+
+  /* Text colors — high contrast for accessibility */
+  --text-primary: #111827;
+  /* H1, headings (near-black) */
+  --text-secondary: #6B7280;
+  /* Body copy, captions */
+  --text-tertiary: #9CA3AF;
+  /* Disabled states, placeholders */
+  --text-inverse: #FFFFFF;
+  /* Dark mode text (reserved for future) */
+
+  /* Accent colors — single green per plan.md §8 */
+  --accent-primary: #15803D;
+  /* Deep green — primary action color */
+  --accent-primary-dark: #106F32;
+  /* Hover/active state (darker) */
+  --accent-primary-light: #22B177;
+  /* Focus ring, selected chip background */
+
+  /* Secondary accents — alerts and status */
+  --accent-secondary: #D97706;
+  /* Amber — critical/expiring deadlines */
+  --accent-danger: #DC2626;
+  /* Red — expired, errors */
+  --accent-success: #10B981;
+  /* Green — success, paid states */
+  --accent-warning: #F59E0B;
+  /* Yellow — warnings, cautions */
+  --accent-info: #3B82F6;
+  /* Blue — informational (rare use) */
+
+  /* ========== Typography Scale (System fonts per iOS HIG) ========== */
+
+  /* Using system stack for native iOS rendering */
+  --font-family-system: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+
+  /* Exact sizes from plan.md §8: H1 28px semibold, H2 20px semibold, body 15px regular, caption 13px */
+  --h1-font-size: 28px;
+  --h1-line-height: 1.14;
+  /* ~32px leading */
+  --h1-font-weight: 600;
+  /* semibold */
+
+  --h2-font-size: 20px;
+  --h2-line-height: 1.2;
+  /* ~24px leading */
+  --h2-font-weight: 600;
+
+  --h3-font-size: 17px;
+  --h3-line-height: 1.35;
+  /* ~23px leading */
+  --h3-font-weight: 600;
+
+  --body-font-size: 15px;
+  --body-line-height: 1.33;
+  /* ~20px leading */
+  --body-font-weight: 400;
+
+  --body-secondary-font-size: 14px;
+  --body-secondary-line-height: 1.5;
+  --body-secondary-font-weight: 400;
+
+  --caption-font-size: 13px;
+  --caption-line-height: 1.62;
+  /* ~21px leading */
+  --caption-font-weight: 400;
+
+  /* Monospace for data/code displays */
+  --font-mono: 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+
+  /* ========== Spacing Grid (8pt-based per plan.md §8) ========== */
+
+  /* All margins/paddings should be multiples of 8px unless justified otherwise */
+  --space-1: 4px;
+  /* Rare tight spacing */
+  --space-2: 8px;
+  /* Compact gaps */
+  --space-3: 12px;
+  /* Half-grid (sparingly) */
+  --space-4: 16px;
+  /* Standard card padding, button height base */
+  --space-5: 20px;
+  /* Section breathing room */
+  --space-6: 24px;
+  /* Card margin on page */
+  --space-8: 32px;
+  /* Major section breaks */
+
+  /* ========== Border Radius ========== */
+
+  /* Cards 16px radius per plan.md §8 */
+  --radius-sm: 8px;
+  /* Small interactive elements, input corners */
+  --radius-md: 16px;
+  /* Standard cards, chips, buttons */
+  --radius-lg: 24px;
+  /* Large containers, hero cards */
+  --radius-full: 9999px;
+  /* Pill shapes, segmented controls */
+
+  /* ========== Shadows (iOS-style — subtle, no heavy shadows per plan.md §8) ========== */
+
+  /* Minimal shadows for depth without decoration */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  /* Hairline elevation */
+  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.06);
+  /* Card hover state */
+  --shadow-md: 0 4px 8px rgba(0, 0, 0, 0.08);
+  /* Modal/overlay elevation */
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.06);
+  /* Default card shadow (optional) */
+
+  /* ========== Touch Targets (iOS accessibility minimum 44pt per rules.md §7) ========== */
+
+  --touch-target-min: 44px;
+  /* Minimum height/width for interactive elements */
+  --touch-target-comfortable: 56px;
+  /* Recommended for primary actions */
+
+  /* ========== Color Scheme (light-first per plan.md §8, dark = phase 2) ========== */
+
+  color-scheme: light;
 }
 
-* {
+/* ==========================================================================
+ * 2. Minimal Reset — iOS Webview Specific
+ * ========================================================================== */
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+}
+
+/* ==========================================================================
+ * 3. Base Styles
+ * ========================================================================== */
+
+html {
+  /* Prevent iOS zoom on double-tap */
+  -webkit-text-size-adjust: 100%;
+  tap-highlight-color: transparent;
 }
 
 body {
   margin: 0;
-  font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
-  background: #0f172a;
-  color: #e2e8f0;
-  -webkit-tap-highlight-color: transparent;
-  /* iPhone touch */
+  padding: 0;
+
+  /* System font stack for native iOS rendering */
+  font-family: var(--font-family-system);
+
+  /* Base typography */
+  font-size: var(--body-font-size);
+  line-height: var(--body-line-height);
+  font-weight: var(--body-font-weight);
+
+  /* Color from design tokens */
+  color: var(--text-primary);
+  background-color: var(--bg-primary);
+
+  /* Remove underlines, handle links naturally */
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0.1);
 }
 
-/* Mobile-first constraints for small screens (iPhone) */
-main {
-  max-width: min(100vw, 400px);
+/* ==========================================================================
+ * 4. Layout Components
+ * ========================================================================== */
+
+/* Container — centered max-width for mobile-first design */
+.container {
+  width: 100%;
+  max-width: min(100vw - var(--space-6) * 2, 420px);
   margin: 0 auto;
-  padding: 12px 16px;
-  -webkit-text-size-adjust: 100%;
-  /* iPhone respect font sizing */
+  padding: 0 var(--space-4);
+}
+
+/* Safe area handling — iOS notch/home indicator */
+.safe-area-inset-top {
+  padding-top: env(safe-area-inset-top, 12px);
+  /* Default to 12px for non-notch devices */
+}
+
+.safe-area-inset-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 34px);
+  /* Room for home indicator */
+}
+
+/* ==========================================================================
+ * 5. Typography Components
+ * ========================================================================== */
+
+h1 {
+  font-size: var(--h1-font-size);
+  line-height: var(--h1-line-height);
+  font-weight: var(--h1-font-weight);
+  margin: 0 0 var(--space-4);
+  color: var(--text-primary);
+}
+
+h2 {
+  font-size: var(--h2-font-size);
+  line-height: var(--h2-line-height);
+  font-weight: var(--h2-font-weight);
+  margin: 0 0 var(--space-3);
+  color: var(--text-primary);
+}
+
+h3 {
+  font-size: var(--h3-font-size);
+  line-height: var(--h3-line-height);
+  font-weight: var(--h3-font-weight);
+  margin: 0 0 var(--space-3);
+  color: var(--text-primary);
+}
+
+p {
+  margin: 0 0 var(--space-4);
+  color: var(--text-secondary);
+  line-height: var(--body-line-height);
+}
+
+/* Secondary text — captions, labels */
+.text-secondary {
+  color: var(--text-secondary);
+  font-size: var(--body-secondary-font-size);
+  line-height: var(--body-secondary-line-height);
+}
+
+.caption {
+  font-size: var(--caption-font-size);
+  line-height: var(--caption-line-height);
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+/* Monospace for data/code */
+.text-mono {
+  font-family: var(--font-mono);
+  font-size: var(--body-secondary-font-size);
+}
+
+/* ==========================================================================
+ * 6. Surface Components (Cards & Panels)
+ * ========================================================================== */
+
+.card {
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+
+  /* Subtle shadow per plan.md §8 "no heavy shadows" */
+  box-shadow: var(--shadow-xs);
+
+  /* Allow hover states (desktop debugging) */
+  transition: box-shadow 0.2s ease;
+}
+
+/* Card variants */
+.card-elevated {
+  box-shadow: var(--shadow-sm);
+}
+
+.card-bordered {
+  border: 1px solid var(--border-medium);
+  background: var(--surface-alt);
+}
+
+/* Empty states — friendly placeholders per plan.md §8 */
+.empty-state {
+  text-align: center;
+  padding: var(--space-6) 0;
+}
+
+.empty-state p {
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.empty-state .icon {
+  font-size: 48px;
+  margin-bottom: var(--space-4);
+  color: var(--text-tertiary);
+}
+
+/* ==========================================================================
+ * 7. Interactive Components (Buttons, Inputs)
+ * ========================================================================== */
+
+/* Primary button — deep green accent per plan.md §8 */
+.button-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--touch-target-comfortable);
+  /* 56px — comfortable touch target */
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-5);
+  background: var(--accent-primary);
+  color: var(--text-inverse);
+  font-size: var(--body-font-size);
+  font-weight: 600;
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+
+  /* iOS tap feedback */
+  -webkit-tap-highlight-color: rgba(255, 255, 255, 0.2);
+  transition: background-color 0.15s ease;
+}
+
+.button-primary:hover {
+  background: var(--accent-primary-dark);
+}
+
+.button-primary:active {
+  background: #0d632c;
+  /* Even darker on tap */
+}
+
+.button-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Secondary button — outline variant */
+.button-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--touch-target-comfortable);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-5);
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: var(--body-font-size);
+  font-weight: 600;
+  border: 2px solid var(--accent-primary);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+
+  -webkit-tap-highlight-color: rgba(21, 128, 61, 0.15);
+}
+
+.button-secondary:hover {
+  background: rgba(21, 128, 61, 0.08);
+}
+
+/* Icon-only button (44×44 touch target) */
+.button-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-target-min);
+  height: var(--touch-target-min);
+  min-width: var(--touch-target-min);
+  min-height: var(--touch-target-min);
+  padding: var(--space-1);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-full);
+  color: var(--accent-primary);
+  cursor: pointer;
+
+  -webkit-tap-highlight-color: rgba(21, 128, 61, 0.15);
+}
+
+.button-icon:active {
+  background: rgba(21, 128, 61, 0.1);
+}
+
+/* ==========================================================================
+ * 8. Input Fields (Large amount inputs for pt-BR decimals)
+ * ========================================================================== */
+
+.input-field {
+  width: 100%;
+  height: var(--touch-target-comfortable);
+  /* 56px — ample room to type */
+  padding: 0 var(--space-3);
+  font-size: var(--body-font-size);
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 2px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+
+  /* Focus state for accessibility */
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.input-field:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 4px rgba(21, 128, 61, 0.1);
+}
+
+/* Placeholder text — muted */
+.input-field::placeholder {
+  color: var(--text-tertiary);
+}
+
+/* Text area variant */
+.textarea-field {
+  width: 100%;
+  min-height: 100px;
+  padding: var(--space-3);
+  font-size: var(--body-font-size);
+  font-family: inherit;
+  color: var(--text-primary);
+  background: var(--surface);
+  border: 2px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  resize: vertical;
+
+  transition: border-color 0.15s ease;
+}
+
+.textarea-field:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+
+/* ==========================================================================
+ * 9. Chips (Category/Filter Selection)
+ * ========================================================================== */
+
+.chip-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  /* Slightly smaller than touch target for dense layout */
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  font-size: var(--body-secondary-font-size);
+  background: var(--surface);
+  border: 2px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.chip:hover {
+  border-color: var(--accent-primary);
+}
+
+/* Selected chip — filled with accent primary */
+.chip.selected {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: var(--text-inverse);
+}
+
+/* ==========================================================================
+ * 10. Status Badges (Severity Indicators)
+ * ========================================================================== */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--caption-font-size);
+  font-weight: 500;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+/* Severity badges from plan.md §8 */
+.badge-valid {
+  background: rgba(16, 185, 129, 0.1);
+  color: #065f46;
+  /* Darker green text for contrast */
+}
+
+.badge-expiring-soon {
+  background: rgba(217, 119, 6, 0.12);
+  color: #92400e;
+  /* Darker amber */
+}
+
+.badge-expired {
+  background: rgba(220, 38, 38, 0.12);
+  color: #7f1d1d;
+  /* Darker red */
+}
+
+/* ==========================================================================
+ * 11. Progress Indicators (Loading/Sync Status)
+ * ========================================================================== */
+
+.skeleton {
+  background: linear-gradient(90deg,
+      var(--surface-alt) 0%,
+      var(--bg-secondary) 50%,
+      var(--surface-alt) 100%);
+  background-size: 200% 100%;
+  animation: skeleton-loading 1.5s ease-in-out infinite;
+  border-radius: var(--radius-sm);
+}
+
+@keyframes skeleton-loading {
+  0% {
+    background-position: 200% 0;
+  }
+
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Progress bar */
+.progress-bar {
+  width: 100%;
+  height: 6px;
+  background: var(--border-subtle);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  background: var(--accent-primary);
+  border-radius: var(--radius-full);
+  transition: width 0.3s ease;
+}
+
+/* ==========================================================================
+ * 12. Modal/Sheet Overlays (Confirmations)
+ * ========================================================================== */
+
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: flex-end;
+  /* iOS sheet style — from bottom */
+  z-index: 100;
+}
+
+.modal-sheet {
+  background: var(--surface);
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  padding: var(--space-6);
+  max-height: 85vh;
+  overflow-y: auto;
+
+  /* Slide up animation */
+  animation: slide-up 0.2s ease-out;
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+
+  to {
+    transform: translateY(0);
+  }
+}
+
+/* ==========================================================================
+ * 13. Toast Notifications (Not modals per plan.md §8)
+ * ========================================================================== */
+
+.toast-container {
+  position: fixed;
+  top: var(--space-5);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  font-size: var(--body-font-size);
+  max-width: min(100vw - var(--space-8), 400px);
+
+  animation: toast-in 0.2s ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ==========================================================================
+ * 14. Tab Bar (Bottom Navigation)
+ * ========================================================================== */
+
+.tab-bar-container {
+  position: fixed;
+  bottom: var(--space-3);
+  /* Above safe area */
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(100vw - var(--space-8), 400px);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-top-color: transparent;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  padding: var(--space-3) var(--space-4);
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.08);
+}
+
+/* Tab bar items — per plan.md §8 "tab bar bottom with line icons" */
+.tab-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+
+.tab-bar .tab {
+  flex: 1;
+  min-width: auto;
+  height: 48px;
+  /* Comfortable touch target */
+  padding: 6px 0;
+  font-size: var(--body-secondary-font-size);
+  color: var(--text-secondary);
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+
+  /* Hover state for debugging */
+  transition: color 0.15s ease;
+}
+
+.tab-bar .tab:hover {
+  color: var(--text-primary);
+}
+
+/* Active tab — accent primary text */
+.tab-bar .tab.active {
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.tab-bar .tab svg,
+.tab-bar .tab i {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2;
+}
+
+/* ==========================================================================
+ * 15. Loading States (Skeletons)
+ * ========================================================================== */
+
+.loading-shimmer {
+  position: relative;
+  overflow: hidden;
+  min-height: 48px;
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+}
+
+.loading-shimmer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(90deg,
+      var(--surface) 0%,
+      var(--bg-secondary) 40%,
+      var(--surface) 100%);
+  animation: shimmer 1.5s infinite;
+}
+
+@keyframes shimmer {
+  0% {
+    left: -100%;
+  }
+
+  100% {
+    left: 100%;
+  }
+}
+
+/* ==========================================================================
+ * 16. Responsive Media Queries (iOS Devices)
+ * ========================================================================== */
+
+/* iPhone SE (small): minimum practical width */
+@media (min-width: 320px) {
+  :root {
+    --space-6: 20px;
+    /* Tighter on small devices */
+  }
+}
+
+/* iPhone standard (iPhone 8 and later baseline) */
+@media (min-width: 375px) {
+  h1 {
+    font-size: 28px;
+  }
+
+  h2 {
+    font-size: 20px;
+  }
+
+  .card {
+    padding: var(--space-4);
+  }
+}
+
+/* iPad landscape */
+@media (min-width: 768px) {
+  .container {
+    max-width: min(100vw - var(--space-8) * 2, 736px);
+  }
+
+  h1 {
+    font-size: clamp(24px, 5vw, 32px);
+  }
+
+  h2 {
+    font-size: clamp(18px, 4vw, 24px);
+  }
+
+  .card {
+    padding: var(--space-5);
+    min-height: auto;
+  }
+}
+
+/* Large iPad / split view */
+@media (min-width: 1024px) {
+  h1 {
+    font-size: clamp(28px, 6vw, 36px);
+  }
+
+  .container {
+    max-width: min(100vw - var(--space-8) * 2, 912px);
+  }
+}
+
+/* ==========================================================================
+ * 17. Accessibility Features
+ * ========================================================================== */
+
+/* Reduced motion support per iOS HIG */
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* High contrast mode consideration — future phase 2 */
+@media (prefers-contrast: high) {
+  :root {
+    --border-subtle: #CCCCCC;
+    --text-secondary: #333333;
+  }
+}
+
+/* Focus visible for keyboard navigation debugging */
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* ==========================================================================
+ * 18. Utility Classes
+ * ========================================================================== */
+
+.d-none {
+  display: none;
+}
+
+.d-flex {
+  display: flex;
+}
+
+.d-grid {
+  display: grid;
+}
+
+.d-block {
+  display: block;
+}
+
+.d-inline {
+  display: inline;
+}
+
+.d-inline-block {
+  display: inline-block;
+}
+
+.flex-row {
+  flex-direction: row;
+}
+
+.flex-col {
+  flex-direction: column;
+}
+
+.flex-wrap {
+  flex-wrap: wrap;
+}
+
+.justify-start {
+  justify-content: flex-start;
+}
+
+.justify-center {
+  justify-content: center;
+}
+
+.justify-end {
+  justify-content: flex-end;
+}
+
+.justify-between {
+  justify-content: space-between;
+}
+
+.items-start {
+  align-items: flex-start;
+}
+
+.items-center {
+  align-items: center;
+}
+
+.items-end {
+  align-items: flex-end;
+}
+
+.gap-1 {
+  gap: var(--space-1);
+}
+
+.gap-2 {
+  gap: var(--space-2);
+}
+
+.gap-3 {
+  gap: var(--space-3);
+}
+
+.gap-4 {
+  gap: var(--space-4);
+}
+
+.text-center {
+  text-align: center;
+}
+
+.text-left {
+  text-align: left;
+}
+
+.text-right {
+  text-align: right;
+}
+
+/* ==========================================================================
+ * 19. Dark Theme Support (Future Phase 2 — Reserved Variables)
+ * ========================================================================== */
+
+[data-theme="dark"] {
+  /* Dark mode variables — currently unused, prepared for phase 2 */
+  --bg-primary: #0F172A;
+  --bg-secondary: #1E293B;
+  --surface: #1E293B;
+  --surface-alt: #0F172A;
+
+  --border-subtle: #334155;
+  --border-medium: #475569;
+
+  --text-primary: #F1F5F9;
+  --text-secondary: #94A3B8;
+  --text-tertiary: #64748B;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.4);
+}
+
+/* Dark mode toggle — future */
+.theme-toggle {
+  width: var(--touch-target-min);
+  height: var(--touch-target-min);
+  border-radius: var(--radius-full);
+  border: none;
+  background: transparent;
+  color: var(--accent-primary);
+  cursor: pointer;
+}
+
+/* ==========================================================================
+ * 20. iOS-Specific Fixes & Quirks
+ * ========================================================================== */
+
+/* Fix iOS keyboard scroll jump */
+input:focus,
+textarea:focus {
+  position: relative;
+  /* Prevent layout shift */
+}
+
+/* iOS webview tap highlight removal */
+a,
+button,
+[role="button"],
+label {
+  -webkit-tap-highlight-color: rgba(21, 128, 61, 0.15);
   touch-action: manipulation;
   /* Improves tap responsiveness */
 }
 
-h1 {
-  font-size: clamp(1.25rem, 4vw, 1.6rem);
-  margin: 8px 0 4px;
-  line-height: 1.25;
+/* Prevent text selection on non-text elements */
+.no-select {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
-.sub {
-  color: #94a3b8;
-  margin: 0 0 16px;
-  font-size: 0.9rem;
-  text-align: center;
+/* Image rendering for crisp text on Retina displays */
+img {
+  image-rendering: auto;
+  max-width: 100%;
+  height: auto;
+  display: block;
 }
 
-/* Minimal card for mobile */
-.card {
-  background: #1e293b;
-  border-radius: 16px;
-  overflow: hidden;
-  min-height: 200px;
-  padding: 16px;
+/* ==========================================================================
+ * 22. Dioxus Component Utility Classes (iOS WebView Integration)
+ * ========================================================================== */
+
+/* Field label — matches auth.rs and wizard.rs labels */
+.field-label {
+  display: block;
+  font-size: var(--h3);
+  color: var(--text-secondary);
+  margin-bottom: var(--space-2);
+  line-height: 1.4;
 }
 
-/* Touch-friendly tap targets (iOS accessibility) */
-button,
-a,
-.tab {
-  min-height: 44px;
-  /* iOS human interface guidelines */
-  padding: 12px 16px;
-  border-radius: 12px;
-  -webkit-tap-highlight-color: rgba(0, 0, 0, 0.1);
+/* Input field — matches auth/wizard inputs */
+.field {
+  display: block;
+  width: 100%;
+  height: var(--touch-target-comfortable); /* 56px = comfortable touch target */
+  padding: 0 var(--space-4);
+  font-size: var(--body-font-size);
+  line-height: 24px;
+  border: 2px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text-primary);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.tab {
+/* Focus state for accessibility */
+.field:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 4px rgba(21, 128, 61, 0.1);
+}
+
+/* Placeholder/empty state */
+.field[placeholder],
+.field:not(:focus):empty {
+  color: var(--text-tertiary);
+}
+
+/* Number input styling (expenses) */
+.num {
+  padding-left: calc(var(--space-4) + 4px);
+  text-align: right;
+}
+
+/* Button row utility for wizard/footer actions */
+.btn-row {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  justify-content: flex-end;
+}
+
+.btn-row button {
   flex: 1;
-  min-width: auto;
-  padding: 10px 12px;
-  font-size: 0.875rem;
-  /* 14px - smaller for mobile density */
-  border: 1px solid #334155;
-  background: #1e293b;
-  color: #e2e8f0;
-  text-align: center;
+  max-width: 120px;
 }
 
-.tab.active {
-  background: #3b82f6;
-  border-color: #3b82f6;
-  color: #fff;
+/* Primary button (deep green accent) */
+.primary {
+  height: var(--touch-target-comfortable); /* 56px = comfortable touch target */
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-4);
+  background: var(--accent-primary);
+  color: white;
+  font-size: var(--h3);
   font-weight: 600;
+  line-height: 1.25;
+  border: none;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: opacity 0.2s ease, transform 0.1s ease;
 }
 
-/* Swipe-friendly cards */
-.content {
-  border: 1px solid #334155;
-  border-radius: 16px;
-  padding: 16px;
-  min-height: 280px;
-  background: #1e293b;
-  margin-bottom: 16px;
+.primary:hover {
+  opacity: 0.9;
 }
 
-.empty p {
-  color: #94a3b8;
+.primary:active {
+  transform: scale(0.98);
+}
+
+/* Secondary button (outline) */
+.secondary {
+  height: var(--touch-target-comfortable);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-4);
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: var(--h3);
+  font-weight: 600;
+  line-height: 1.25;
+  border: 2px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.secondary:hover {
+  border-color: var(--text-secondary);
+}
+
+/* Danger button (for delete/remove actions) */
+.danger {
+  height: var(--touch-target-comfortable);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-4);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--h3);
+  font-weight: 600;
+  line-height: 1.25;
+  border: none;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+
+.danger:hover {
+  color: var(--accent-danger);
+}
+
+/* Link button (secondary actions) */
+.link {
+  height: auto;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: var(--body-font-size);
+  line-height: 1.5;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.link:hover {
+  color: var(--accent-primary-dark);
+}
+
+/* Google button (branding) */
+.google {
+  height: var(--touch-target-comfortable);
+  min-height: var(--touch-target-min);
+  padding: 0 var(--space-4);
+  background: white;
+  color: #5F6368;
+  font-size: var(--h3);
+  font-weight: 500;
+  line-height: 1.25;
+  border: 1px solid #DFE1E5;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.google:hover {
+  background: #F8F9FA;
+}
+
+/* Hint text (helpful metadata) */
+.hint {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: var(--caption);
+  color: var(--text-secondary);
+}
+
+/* Error message */
+.error {
+  display: block;
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  background: rgba(220, 38, 38, 0.1);
+  border-radius: var(--radius-sm);
+  color: var(--accent-danger);
+  font-size: var(--body-font-size);
+}
+
+/* Auth card specific (centered layout) */
+.auth-card {
+  max-width: 400px;
+  margin: calc(50% - var(--touch-target-comfortable)) auto;
+  padding: var(--space-6);
+}
+
+/* Divider line (auth flow) */
+.divider {
+  margin: var(--space-4) 0;
   text-align: center;
-  font-size: 0.875rem;
+  position: relative;
+  overflow: hidden;
 }
 
-/* Responsive typography */
-.text-sm-mobile {
-  font-size: clamp(0.75rem, 2.5vw, 0.875rem);
+.divider::before,
+.divider::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: calc(100% - 64px);
+  height: 1px;
+  background: var(--border-subtle);
 }
 
-/* Hidden utilities for Dioxus conditional rendering */
-.hidden-mobile {
-  display: none;
+.divider::before {
+  left: 0;
 }
+
+.divider::after {
+  right: 0;
+}
+
+.divider span {
+  position: relative;
+  background: var(--surface);
+  padding: 0 var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--caption);
+  z-index: 1;
+}
+
+/* Syncing indicator */
+.syncing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  background: rgba(21, 128, 61, 0.1);
+  color: var(--accent-primary-dark);
+  font-size: var(--caption);
+  border-radius: var(--radius-full);
+}
+
+/* Banner (info messages) */
+.banner {
+  padding: var(--space-3);
+  background: rgba(245, 158, 11, 0.12);
+  color: #92400e;
+  font-size: var(--body-font-size);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-4);
+}
+
+/* Confirm bar (delete confirmation) */
+.confirm-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: rgba(245, 158, 11, 0.12);
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-4);
+}
+
+.confirm-bar span {
+  flex: 1;
+  font-size: var(--body-font-size);
+}
+
+/* Empty state cards */
+.card.empty h2 {
+  margin-bottom: var(--space-2);
+}
+
+.card.empty p {
+  color: var(--text-secondary);
+  margin-bottom: var(--space-4);
+}
+
+/* Expense form specific */
+.exp-form {
+  padding: var(--space-4);
+}
+
+/* Category chips container */
+.exp-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.chip {
+  padding: var(--space-1) var(--space-3);
+  background: rgba(245, 158, 11, 0.12);
+  color: #92400e;
+  font-size: var(--caption);
+  border-radius: var(--radius-full);
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.chip:hover {
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.chip.active {
+  background: var(--accent-primary);
+  color: white;
+}
+
+/* Expense row (list item) */
+.exp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+
+.exp-day,
+.exp-title,
+.exp-odo,
+.exp-amount {
+  font-size: var(--body-font-size);
+}
+
+.exp-amount {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.exp-del {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: var(--caption);
+  opacity: 0.6;
+  padding: 4px;
+  line-height: 1;
+}
+
+.exp-del:hover {
+  opacity: 1;
+}
+
+/* Expense summary card */
+.exp-summary {
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+}
+
+.exp-month h3 {
+  margin-top: var(--space-4);
+  margin-bottom: var(--space-2);
+  font-size: var(--h3);
+}
+
+/* Vehicle card */
+.vehicle-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--space-4);
+}
+
+.plate-badge {
+  font-family: monospace;
+  font-size: var(--body-font-size);
+  color: var(--text-secondary);
+}
+
+/* Profile tab */
+.profile-tab .email {
+  font-size: var(--body-font-size);
+  color: var(--text-primary);
+}
+
+/* ==========================================================================
+ * 21. Component Examples (Documentation via Usage)
+ * ========================================================================== */
+
+/* Example: Card with title and content */
+/*
+  .card { ... }
+  h3      { inside card }
+  p       { content }
+  button.button-primary { CTA }
+*/
+
+/* Example: Expense list row */
+/*
+  <div class="card elevated">
+    <div class="d-flex justify-between items-center" style="padding: var(--space-3)">
+      <div>
+        <strong style="color: var(--text-primary); font-size: var(--body-font-size);">Gasto</strong>
+        <div class="text-secondary" style="font-size: var(--body-secondary-font-size);">15/11/2026</div>
+      </div>
+      <div class="text-right">
+        <span style="color: var(--text-primary); font-size: var(--body-font-size);">R$ 59,90</span>
+      </div>
+    </div>
+  </div>
+*/
+
+/* Example: Button with icon */
+/*
+  <button class="button-icon" aria-label="Editar">
+    <svg ... />
+  </button>
+*/
+
+/* ==========================================================================
+ * End of Design System
+ * ========================================================================== */

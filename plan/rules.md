@@ -44,6 +44,7 @@ If the task touches a Dioxus UI module, additionally verify the app builds for t
 ## 5. Definition of Done (per task)
 
 A task is complete only when ALL hold:
+
 1. The task's acceptance criteria (from `plan.md`) are met.
 2. `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` all pass (section 1).
 3. New/changed behavior has meaningful tests (section 2).
@@ -72,3 +73,16 @@ A task is complete only when ALL hold:
 - Secrets (Supabase keys, ML tokens) live only in env vars / edge function env; never in the repo or the wasm bundle. The anon key is the only key that may appear in the client.
 - All Supabase access uses Postgres Row Level Security: the client must never be able to read another user's rows. Every table gets an RLS policy tested in a migration test.
 - User-uploaded documents: stored in a private bucket, served only via signed URLs scoped to the owning user.
+
+## 9. CSS & UI Quality Rules (D19)
+
+- **Design tokens live in CSS variables:** All colors, spacing, typography values must be referenced from `:root` variables in `app/assets/main.css`, not hardcoded inline or in JSX strings.
+- **8pt spacing grid enforced via stylelint:** All margin/padding values must be multiples of 8px; exceptions require a comment explaining why.
+- **Color palette enforcement:** Only use the four defined accent colors (`--accent-primary`, `--accent-secondary`, `--accent-danger`, `--accent-success`). Never invent new hues.
+- **iOS safe-area handling mandatory:** Bottom navigation/tab bars must use `.safe-area-inset-bottom` to sit above the home indicator on iPhone models.
+- **44pt touch targets minimum:** All buttons, links, and interactive elements have CSS min-height/min-width of 44px (per iOS HIG).
+- **Accessibility-first typography:** Heading/body font sizes use `clamp()` where appropriate for Dynamic Type scaling; fallback font stack prioritizes `-apple-system`.
+- **Visual regression testing for all CSS changes:** Critical screens (Home, Expenses, Documents, Alerts, Parts) must pass pixel-diff tests after any stylesheet modification.
+- **Minimal CSS reset only:** Apply a surgical iOS-specific reset (`box-sizing: border-box`, system fonts, no unnecessary declarations); do not overwrite iOS webview defaults unnecessarily.
+
+---

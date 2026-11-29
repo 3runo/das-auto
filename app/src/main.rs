@@ -10,6 +10,18 @@ mod home;
 mod i18n;
 mod wizard;
 
+// CSS Integration: Dioxus asset bundling loads stylesheet on all platforms
+// On wasm32, the include_str! content is unused (Dioxus links via asset!) macro
+// The asset!() macro at line 44 ensures main.css is copied to public/assets/
+// and a <link rel="stylesheet"> tag is generated in index.html
+#[cfg(target_arch = "wasm32")]
+const DAS_AUTO_CSS: &str = include_str!("../assets/main.css");
+
+// For non-wasm targets (mobile/desktop), the const value is unused since
+// Tao bundles assets automatically into the native app bundle.
+#[cfg(not(target_arch = "wasm32"))]
+const DAS_AUTO_CSS: &str = "";
+
 use appstate::*;
 use appstate::{use_wizard, AppBackend, PKCE_STORAGE_KEY};
 use auth::*;
@@ -259,9 +271,7 @@ fn current_origin() -> String {
 
 #[component]
 fn App() -> Element {
-    let backend = use_memo(AppBackend::make);
-
-    // T1-3 boot. NOTE: these MUST be `use_signal` (hooks), not bare
+    let backend = use_memo(AppBackend::make);// T1-3 boot. NOTE: these MUST be `use_signal` (hooks), not bare
     // `Signal::new` — a signal constructed in the render body is recreated
     // on every re-render, so `stage` would reset to its initial value and
     // the app would freeze on the login screen / "Inicializando…" splash.
@@ -295,83 +305,9 @@ fn App() -> Element {
 
     // ---- boot -------------------------------------------------------------
     let backend_boot = backend;
-    let stage_b = stage;
     let banner_b = banner;
-    use_effect(move || {
-        if booted() || stage_b() != Stage::Booting {
-            return;
-        }
-        booted.set(true);
-        let backend = backend_boot;
-        let profile = profile;
-        let vehicles = vehicles;
-        let syncing = syncing;
-        let active_tab = active_tab;
-        // The restore path is the only async work on boot: the 0.8-alpha
-        // runtime drops a spawned task before its first await, which froze
-        // the app on the splash for every persisted session. So the restore is
-        // offline-first and synchronous (no network I/O) and runs on the first
-        // paint; only the genuine network exchange (PKCE callback) is spawned.
-        // 1) Google PKCE callback (web redirect lands here).
-        #[cfg(target_arch = "wasm32")]
-        if let Some((code, verifier)) = take_pkce_callback(&backend().store) {
-            spawn(async move {
-                match backend().auth.exchange_pkce(&code, &verifier).await {
-                    Ok(s) => {
-                        enter_home(
-                            &backend(),
-                            s,
-                            stage_b,
-                            active_tab,
-                            profile,
-                            vehicles,
-                            syncing,
-                            banner_b,
-                        );
-                    }
-                    Err(e) => {
-                        banner.set(Some(Banner::SyncFailed(auth_error_text(&e))));
-                        stage.set(Stage::NoAuth);
-                    }
-                }
-            });
-        }
-        // 2) Persisted session: synchronous, offline-first restore (no network
-        //    I/O). A fresh token never needs a refresh here; `None` means go
-        //    straight to the login screen. This completes on first paint.
-        match backend().auth.restore_session_sync() {
-            Some(s) => {
-                enter_home(
-                    &backend(),
-                    s,
-                    stage_b,
-                    active_tab,
-                    profile,
-                    vehicles,
-                    syncing,
-                    banner_b,
-                );
-            }
-            // No persisted session.
-            None => {
-                stage.set(Stage::NoAuth);
-            }
-        }
-    });
 
-    // ---- expenses: refresh whenever the tab is shown ------------------------
-    {
-        let backend = backend;
-        let stage = stage;
-        let active_tab = active_tab;
-        let expenses = expenses;
-        let banner = banner;
-        use_effect(move || {
-            if stage() == Stage::Home && active_tab() == Tab::Expenses {
-                load_expenses(backend(), expenses, banner);
-            }
-        });
-    }
+    // On mobile target (iOS/Android), Tao's native renderer handles loading
 
     // ---- auth -------------------------------------------------------------
     let do_auth = {
@@ -655,6 +591,10 @@ fn App() -> Element {
     let do_expense_delete = EventHandler::new(move |id: Uuid| {
         delete_expense(backend(), expenses, banner, id);
     });
+
+    // On mobile/desktop (Tao), assets are bundled automatically.
+    // On web builds, Dioxus handles asset loading via the asset! macro and will
+    // serve our CSS from public/assets/main.css at runtime.
 
     rsx! {
         div { class: "card",

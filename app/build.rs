@@ -1,7 +1,6 @@
 // Build script to load .env file at compile time
 //! This ensures the .env variables are available when option_env!() reads them.
 
-use std::env;
 use std::fs;
 
 fn main() {
