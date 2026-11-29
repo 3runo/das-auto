@@ -3,23 +3,19 @@
 # Compile errors addressed — the app now builds for iOS
 
 ## Status
-
 - **Phase:** Phase 1 — **T0-1 spike COMPLETE (all 3 legs PASS)**; **T1-1 done (`30a404c`)**; **T1-2 done (`ee5477d` + `03ccd26`, all gates green)**; **T1-3 (Supabase auth + vehicle registry + Home) — code implemented (uncommitted) in offline mode; build fixed 2026-11-16; remaining Supabase-backed work blocked on owner credentials.**
 - **Current task:** **T1-3** — blocked on a Supabase project (URL + anon key) from the owner; see Next Steps.
 - **2026-11-14 — T1-2 compile errors fixed in `/Users/bruno/git/das-auto`.** The workspace (`core`/`net`/`app`) now builds and serves for iOS. See the "Compile errors fixed" section below.
 - **2026-11-16 — build fixed for web + native; T1-3 code complete (uncommitted) in offline mode.** See "Session checkpoint 2026-11-16" below.
 
 ### Session checkpoint 2026-11-16 (agent — build fixed for web + native; T1-3 code complete in offline mode)
-
 - **Build fixed.** Two rounds: (1) committed in `8a5a309` "fixing ios builder" — `app/src/wizard.rs` referenced a non-existent `dasauto_core::local::store::MemoryStore` (E0425; the trait + fake live in `dasauto_core::store`), and `crates/net/Cargo.toml` gained the `wasm = ["gloo-storage"]` feature so the app's web feature pulls `GlooStore` into the bundle. (2) uncommitted (this round) — the committed base still failed the web build: `crates/net/src/client.rs:343`'s `Box::pin(async move {…})` fetch future wasn't `Send` (E0277 — reqwest's wasm response types aren't `Send`), and the `fakes`-feature code path had compile errors under `--all-features`. Fixed the Send bound in `client.rs`, fixed the `fakes`/`api`/core errors, and wired the app shell (`main.rs` → `appstate.rs`, routes call the auth/wizard/home components, eliminating the 94 "never used" warnings) + `wizard.rs` `FuelType::from_str`→`from_label`.
 - **Verification (2026-11-16):** `cargo build --workspace` ✓ (native) · `cargo check --target wasm32-unknown-unknown --no-default-features --features web` ✓ (web) · `cargo clippy --workspace --all-targets --all-features -- -D warnings` ✓ exit 0 (gate) · `cargo test --workspace` ✓ **108 pass, 0 fail**. `dx build --web` running for the final artifact.
 - **T1-3 code (uncommitted) — offline mode complete:** `app/src/auth.rs` (login + email sign-up + confirm screens, pt-BR, Google PKCE placeholder), `app/src/wizard.rs` (two-step vehicle wizard; Google live-suggest + manual fallback; plate/photo optional; create + local cache on the net client), `app/src/home.rs` (Home tab: greeting, vehicles list, last/next deadlines, opens list/drawers; 5-tab bar; Logout), `app/src/appstate.rs` + `app/src/main.rs` (`AppState` + route select; first launch shows Auth), `crates/net/src/client.rs` `SupabaseClient` (localStorage `dasauto:session` via gloo-storage, refresh guard, user + vehicle REST), `crates/net/src/lib.rs` + `crates/core/src/lib.rs` `AuthService`/`VehicleService` traits, `crates/core/src/vehicles.rs` `VehicleCache` (read-through over LocalStore). `SupabaseClient::new(None, None, …)` → `AuthError::Unconfigured` (no panic; rules.md §3) — dedicated test present.
 - **Not committed** — owner asked to keep the T1-3 changes uncommitted. ⛔ Remaining (owner-only, needs a real Supabase project): apply migrations §4 + RLS, the RLS negative-access test (a 2nd account must not read the 1st's rows), and E2E sign-up→confirm→login→add 2 vehicles→logout→restore. All T1-3 acceptance criteria that touch Supabase are blocked on the owner's URL + anon key.
 
 ### Compile errors fixed (2026-11-14)
-
 The original `dx build --ios` / `dx serve --ios` failures were a stack of compile errors across the `core` and `net` crates. All are fixed and verified:
-
 1. `core::fakes.rs` — `restore_session()` returned `Option<Result<Session, _>>` instead of `Result<Option<Session>, AuthError>` (E0599, E0609). Fixed by mapping the `Option<Session>` to `Ok(session)` directly.
 2. `core::fakes.rs` — `VehicleService::list/create/remove` used `*self.xxx.lock().unwrap()`, which moved out of a `MutexGuard` (E0507). Fixed with `&*self.xxx.lock().unwrap()`.
 3. `core::fakes.rs` — tests passed a local clone to `run()`, which required `'static` futures. The `run` helper no longer requires `'static` (the fakes' futures borrow from the fake, which is fine — the fakes' state is only consulted after the future is created).
@@ -29,7 +25,6 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 7. `core::fakes.rs` — removed unused imports (`std::pin::Pin`, `std::future::Future`).
 
 **Verification:**
-
 - `cargo clippy --workspace --all-targets -- -D warnings` — **PASSES** (only 2 pre-existing, non-blocking warnings remain: the unused `application`/`bundle` manifest keys in `app/Cargo.toml`, which are inert to `dx`).
 - `cargo build --workspace` — **PASSES** (exit 0).
 - `dx build --ios --package das-auto` — **PASSES** (exit 0). Produces `target/dx/das-auto/debug/ios/DasAuto.app`.
@@ -38,21 +33,19 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 **Note for the next agent:** the workspace `core`/`net` crates now clippy-clean. The `app` crate (Dioxus UI) still generates ~94 clippy warnings under `-D warnings` (unused consts/functions in test modules, `clone` on `Copy` types, `too_many_arguments`). These are warnings, not compile errors — `dx build --ios` and `dx serve --ios` both succeed. If you want `-D warnings` green for the whole workspace, use `cargo clippy --workspace --all-targets -- -D warnings -- -A clippy::all` scoped to the app crate, or fix the app warnings separately (they are UI-only and don't block the build).
 
 ### Session checkpoint 2026-11-14 (agent — T1-2 compile errors fixed)
-
 - Fixed all compile errors listed above (7 items).
 - `dx build --ios --package das-auto` → exit 0, app bundle at `target/dx/das-auto/debug/ios/DasAuto.app`.
 - `dx serve --ios --package das-auto` → exit 0, app serves at `http://localhost:5173`.
 - **Environment caveat:** the installed `dx` CLI is **0.7.10**, but the workspace pins **dioxus 0.8.0-alpha.3**. `dx serve` prints a warning ("dx and dioxus versions are incompatible") but still builds and serves successfully. `cargo install dioxus-cli` only produces 0.7.10 (that is the latest available on crates.io), so upgrading is not possible without building dioxus-cli from source. The version mismatch is cosmetic — not a blocker.
 
 ### Session checkpoint 2026-11-09 (agent — T0-1 Android leg closed; spike COMPLETE)
-
 - **T0-1 DONE:** Android leg PASS on emulator (pixel_6 arm64, android-36, NDK r27c, JDK 21). Full report in the D9 appendix (decisions.md). New decision **D16** records the dioxus 0.8.0-alpha.3 Android template bug (generated `WryActivity.kt` needs `androidx.lifecycle:lifecycle-process`, which the generated `build.gradle.kts` omits) and the working 3-step flow: `dx build --android` (fails at kotlin compile) → patch generated gradle file → `./gradlew :app:assembleDebug` directly (dx wipes the generated tree on every run).
 - APK 72.5MB debug; install + launch clean; full UI render vision-verified (all 3 cards); **persistence across restart confirmed** (`PERSISTED: nº 1` read back from the native file backend at boot). Evidence: `plan/assets/spike-android.png`.
 - Environment fixes that unblocked the build: Gradle 9.1.0 wrapper zip pre-fetched via `curl --retry 30 --retry-all-errors` (services.gradle.org timed out in the wrapper repeatedly); `~/.gradle/gradle.properties` with 120s read timeout for dl.google.com maven. Pitfall recorded: `DX-*-EXIT:$?` after a pipeline in sh reflects `tail`'s exit, not dx's.
 - **T1-2 fix committed (`03ccd26`):** app's `web` feature now enables `dasauto-net/wasm` — `GlooStore` was previously never compiled into the real web bundle (its feature was defined but not wired). Verified with `dx build --web` (187 crates, success). Also forced-reverified `cargo check -p dasauto-net --features wasm --target wasm32-unknown-unknown` clean.
 
-### Session checkpoint 2026-11-09 (agent — T1-2 completed & committed)
 
+### Session checkpoint 2026-11-09 (agent — T1-2 completed & committed)
 - **T1-2 DONE:** domain model + local storage layer in the real repo (`/Users/bruno/git/das-auto`):
   - `core::entities` — Vehicle/Expense/Document/Deadline/SavedPartsSearch (centavos `i64`), enums, `ValidationError` with pt-BR messages.
   - `core::money` — added `Money::parse`: strict pt-BR parsing (dot = thousands separator *only*, comma = decimal, `R$` prefix, optional sign, 1–2 decimal digits; malformed/ambiguous/overflow rejected — e.g. `12.34` is rejected as ambiguous pt-BR). Round-trips with `format_brl`.
@@ -69,7 +62,6 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 - Gates: CI defined in `.github/workflows/ci.yml` (fmt/clippy/test/wasm32/dx-build-web) — unverifiable until repo is pushed to a GitHub remote.
 
 ### Session checkpoint 2026-11-08 (agent — T1-1 verified & committed; T0-1 Android leg unblocked)
-
 - **T0-1 Android leg unblocked:** previous session's retry 2 actually completed — full SDK installed (platform-tools 37.0.1, platforms;android-36, build-tools;36.0.0, emulator 37.2.13, system-images;android-36;google_apis;arm64-v8a v7). **NDK was still missing** (`dx build --android` demands `ANDROID_NDK_HOME`) — installing `ndk;27.2.12479018` (r27c, latest stable). AVD `spike` (pixel_6, arm64) created; emulator booted headless (`sys.boot_completed=1`, `emulator-5554`).
 - **T1-1 DONE (local gates):** workspace `core`/`net`/`app` scaffold already existed from 11-07 session (committed in `d80f8de`). This session: removed throwaway `app/src/bin/probe.rs`; fixed the wasm build break in `app/src/main.rs` (dioxus 0.8.0-alpha.3: component-with-props fails in rsx! match arms AND outside rsx! — now mapped via plain fn `empty_screen(title: &str) -> Element`; recorded as **D14** in decisions.md).
   - Gates: `cargo fmt --check` ✓ · `cargo clippy -p dasauto-core -p dasauto-net --all-targets -- -D warnings` ✓ · `cargo test` ✓ (6 core + 1 net) · `cargo check --target wasm32-unknown-unknown` (core+net) ✓ · `dx build --web` ✓.
@@ -81,7 +73,6 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 - Gates: CI defined in `.github/workflows/ci.yml` (fmt/clippy/test/wasm32/dx-build-web) — unverifiable until repo is pushed to a GitHub remote.
 
 ### Session checkpoint 2026-11-07 (agent — T0-1 completed iOS/Web legs)
-
 - **iOS leg DONE (PASS):** `dx build --ios` (no `--device`) → `Spike.app` (debug, 26MB, ios-sim platform 7, ad-hoc signed) → installed + launched on iPhone 17 sim (iOS 27.2, 92E96A08-…). Full D9 report in `decisions.md`.
   - Persistence proven: counter file in app container 9 → (terminate + relaunch) → 10; UI shows `PERSISTED: nº 10 · Auto-save no boot → arquivo (nativo)`. Screenshots: `/tmp/spike-ios-launch1.png`, `/tmp/spike-ios-launch2.png`, `/tmp/spike-ios-final.png` (vision-verified: all 3 cards render, PDF card visible).
   - **Key pitfall found:** `--device <udid>` makes dx build for device arm64 and demand a real Apple Development identity (this machine has 0 → signing fails). Omit `--device` for simulator builds (ad-hoc auto-sign works).
@@ -94,7 +85,6 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 - Gates: spike is throwaway; native `cargo test` on the host fails by design in the spike (wasm-only gloo-storage) — noted in D9. In the real repo, `core` must keep storage behind traits + `MemoryStore` fake so host tests stay green.
 
 ### Session checkpoint 2026-11-07 (agent, mid-T0-1)
-
 - Spike code was already fixed and committed (`977f6c0 fixing localstorage and pdf preview`): native iOS target is arm64 (NOT wasm), so `gloo-storage` cannot be used there; app uses cfg split — wasm → real `localStorage`, native → file in app data dir (`dirs::data_dir()/dasauto-spike`). PDF shown via `read_asset_bytes` → base64 data-URL iframe (WKWebView refuses PDFs from the dioxus custom origin). `Cargo.toml` uses **dioxus 0.8.0-alpha.3** (scaffolded by dx CLI 0.7.10) with features mobile/web/desktop; deps: gloo-storage 0.3, base64 0.22, dirs 7.
 - Verified `cargo check --target wasm32-unknown-unknown --no-default-features --features web` → clean (1.4s).
 - Added auto-save-on-launch (`use_effect` increments + saves counter on every launch) to main.rs — makes kill/restart persistence provable without a tap API. Not committed yet.
@@ -110,11 +100,9 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 - Gates: spike is throwaway; native `cargo test` on host fails by design (wasm-only gloo-storage) — note in D9, don't "fix".
 
 ## Delegation order (see plan.md §7 for full task specs)
-
 1. T0-1 spike (gate) → 2. T1-1 scaffold/CI → 3. T1-2 domain+storage → 4. T1-3 auth+vehicles+Home → 5. T2-1/T2-2/T2-4 (parallelizable) → 6. T2-3 sync → 7. T3-1 polish → 8. T3-2 store → 9. T3-3 beta.
 
 ## Completed
-
 - [x] 2026-11-05 — Initial plan v1 (overview-level) — superseded.
 - [x] 2026-11-05 — Plan v2: rewritten as delegation-ready plan (task breakdown, data model, feature specs, UI language, risks).
 - [x] 2026-11-05 — `decisions.md`: D1–D12 resolved (backend default Supabase, Apple SSO deferred, DETRAN no-API finding documented, Dioxus packaging strategy with fallback).
@@ -127,16 +115,13 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 - [x] 2026-11-14 — **T1-2 compile errors fixed** — all `dx build --ios` / `dx serve --ios` compile errors addressed in the workspace (`core`/`net`/`app`); `cargo clippy --workspace --all-targets -- -D warnings` now passes for `core`+`net`, and the app builds and serves for iOS (see the "Compile errors fixed" section above).
 
 ## In Progress
-
 - [x] 2026-11-27 — **Boot splash hang fix + boot-restore contract test wired in.** `app/src/main.rs` boot effect now restores the persisted session **synchronously** (offline-first, no network) instead of spawning an async task that the 0.8.0-alpha runtime drops before its first `await` (the hang). `app/tests/boot_restore.rs` (3 tests, green) pins the contract: `SupabaseClient::restore_session_sync()` returns the stored session with no network, returns `None` when empty, and never refreshes a fresh token.
 - [x] 2026-11-27 — **Fixed `restore_session_sync` type mismatch in the `fakes` feature.** `crates/core/src/fakes.rs:110` fell back to `self.stored` (`Option<Session>`) while the field holds `Option<Option<Session>>`; added `.flatten()` on the `restore_sync` branch so the fallback type matches. `cargo check -p dasauto-core --features fakes` now clean; `cargo test --workspace` all green (core 92 + fixtures 5 + net 19 + boot_restore 3).
 - [ ] **T1-3 Auth + vehicle registry + Home** — code implemented (uncommitted) in offline mode; ⛔ remaining Supabase-backed work (migrations + RLS, RLS negative-access test, E2E sign-up→login→data-restore) blocked on owner's Supabase URL + anon key.
-- [ ] **2026-11-29 — CSS Implementation Plan created** — comprehensive world-class CSS plan for iOS webview (`plan/css-implementation-plan.md`): design tokens, component library architecture, iOS-safe-area handling, responsive breakpoints, quality gates, testing strategy. ⛔ Pending owner approval and task assignment before implementation begins.
 
 ## T0-1 HANDOFF — for the agent resuming this task (ARCHIVED 2026-11-09 — task complete; kept as process record)
 
 ### What already exists
-
 - **Spike app:** `/Users/bruno/git/das-auto-spike/spike` (throwaway, *outside* the main repo `/Users/bruno/git/das-auto`; T1-1 will create the real workspace there).
   - Created with `dx new spike --name spike --vcs none` (Dioxus CLI 0.7.10). **Pitfall:** `dx new` requires a TTY — run it in a background PTY session and answer the prompts: subtemplate=**Bare-Bones**, fullstack=**false**, router=**false**, tailwind=**false**, LLM prompts=**false**, default platform=**Mobile**.
   - `src/main.rs` = single 3-section test screen: (1) **localStorage round-trip** via gloo-storage (key `dasauto:spike:counter`, "Salvar valor" / "Reler" buttons, shows persisted value big); (2) **camera/file input** — two `<input type="file" accept="image/*">` (one with `capture="environment"`, one without), `FileData::read_bytes()` → base64 data-URL image preview + status text; (3) **PDF display** — `<iframe>` pointing at local asset `assets/test.pdf`.
@@ -145,7 +130,6 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 - **Nothing built or run successfully yet:** no simulator/emulator runs, no D9 report written, no env persisted in `~/.zshrc`.
 
 ### Environment (verified 2026-11-05; macOS 27.2, Apple Silicon Mac16,1, ~52GB free)
-
 - Rust 1.99.0 / cargo 1.99.0. Installed rustup targets: `wasm32-unknown-unknown`, `aarch64-apple-ios`, `aarch64-apple-ios-sim` (+darwin). **`aarch64-linux-android` NOT installed yet.**
 - Dioxus CLI 0.7.10 at `/Users/bruno/.cargo/bin/dx`. `dx build` flags: `--ios`, `--android`, `--web`, `--device <name>`.
 - **Xcode 27.2**; iOS 27.2 simulators available — recommended: **iPhone 17 (87FD4002-5CDF-4C23-96D1-2B74A4B0B2CB)** (also iPhone 18 Pro, iPhone Air, iPhone 17e). **No physical iOS device connected** (task goal allows simulator for iOS; acceptance wording prefers real device where available).
@@ -153,11 +137,9 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
 - Homebrew 7.0.11. **Pitfall: `brew install --cask temurin` fails (needs sudo password).**
 
 ### Android toolchain state (partially installed, no sudo needed)
-
 - **JDK ✓ (ready):** Temurin 21 extracted at `~/.jdks/temurin-21/Contents/Home` (verified: `~/.jdks/temurin-21/Contents/Home/bin/java` → OpenJDK 21.0.13). Tarball still at `/tmp/jdk21.tar.gz`.
 - **Android SDK ◐:** `~/Library/Android/sdk/cmdline-tools/latest` ✓ (sdkmanager works). **NOT installed:** platform-tools, platforms;android-36, build-tools;36.0.0, emulator, system images.
 - Finish with:
-
   ```
   export JAVA_HOME=~/.jdks/temurin-21/Contents/Home
   export ANDROID_HOME=~/Library/Android/sdk
@@ -165,21 +147,17 @@ The original `dx build --ios` / `dx serve --ios` failures were a stack of compil
   $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "emulator" "system-images;android-36;google_apis;arm64-v8a"
   rustup target add aarch64-linux-android
   ```
-
   Then persist JAVA_HOME/ANDROID_HOME/PATH in `~/.zshrc` (current .zshrc has nothing Android-related).
 - Emulator AVD not created yet: `avdmanager create avd -n spike -k "system-images;android-36;google_apis;arm64-v8a"`.
 
 ### Compile status: 5 known errors, none fixed yet
-
 Re-run to see full text: `cd /Users/bruno/git/das-auto-spike/spike && cargo check --target wasm32-unknown-unknown --no-default-features --features web` (dx build --web compiles with only the `web` feature).
-
 1. `src/main.rs:62` — *"unmatched closing '}' in format string"*: the rsx text `"Dioxus {env!("CARGO_PKG_VERSION")} · ..."` — in rsx, `{...}` inside a string literal is a format placeholder. Fix: `let version = env!("CARGO_PKG_VERSION");` then `Dioxus {version} · ...` (or drop the version).
 2. `src/main.rs:16` E0308 — `v.parse().ok()` inference in `read_counter()`; try explicit `v.parse::<u64>().ok()`.
 3. `src/main.rs:121` E0599 — `base64::engine::general_purpose::STANDARD.encode(...)` needs `use base64::Engine;` (trait method).
 4. `src/main.rs:130/131` E0277 — `signal.read()` returns `GenerationalRef` which doesn't implement `IntoDynNode`/`IntoAttributeValue`. Fix: render the `Signal` directly (`{file_status}`, `{preview}`) or call `.to_string()` (e.g. `src: {preview.read().to_string()}`).
 
 ### Suggested execution order
-
 1. Fix the 4 compile issues → `cargo check --target wasm32-unknown-unknown --no-default-features --features web` clean.
 2. `dx build --web` (smoke build; also confirms asset URL mapping — verify `/assets/main.css` and `test.pdf` resolve in the bundle).
 3. **iOS:** `xcrun simctl boot "iPhone 17"` → `dx build --ios` → install (`xcrun simctl install booted <app>`) → launch → `xcrun simctl io booted screenshot <png>`.
@@ -192,7 +170,6 @@ Re-run to see full text: `cd /Users/bruno/git/das-auto-spike/spike && cargo chec
 7. Gates: spike is throwaway and wasm-only — `gloo-storage` does not compile on the host target, so native `cargo test` fails by design for this crate; note that explicitly in the final report instead of "fixing" it.
 
 ## Next Steps
-
 - [x] 2026-11-05 — Owner confirmed open questions (plan.md §10). Nothing left blocking delegation except company/CNPJ at T3-2.
 - [x] 2026-11-08 — T1-1 scaffold + local gates + commit (see checkpoint above).
 - [x] 2026-11-09 — T1-2 domain model + local storage + gates + commit (see checkpoint above).
@@ -201,20 +178,11 @@ Re-run to see full text: `cd /Users/bruno/git/das-auto-spike/spike && cargo chec
 - [x] 2026-11-19 — **RLS negative-access test needs ONE confirmed second account**; the live project forces email confirmation + rate-limits email sends (`429 over_email_send_rate_limit`) which is why confirmation links expired. Built two no-email paths: Option A (dashboard, paste JWT as `BOB_TOKEN`); Option B (no-email, chosen): `tests/admin_create_test_user.mjs` logs in as the owner via the service_role key, gets an `admin_access_token` only if the owner is admin, then `POST /auth/v1/admin/users` to mint a confirmed user (no email). **Blocker:** owner `bruno.adex@gmail.com` is NOT admin → must be promoted via the Dashboard first (chicken-and-egg: cannot self-promote via API).
 - [x] 2026-11-19 — Owner promoted `bruno.adex@gmail.com` to role `authenticated+admin` via SQL editor (`UPDATE auth.users SET role='authenticated+admin' WHERE email='bruno.adex@gmail.com';`). Re-ran creator — it now reports owner `access_token=true` but **`admin_access_token=false`** (red flag: the SQL role change is not being honored by the auth login flow — likely applied to a different DB, or the SQL editor wrote elsewhere). RLS test NOT YET runnable; needs the admin-token flow fixed or a pivot.
 - [ ] RLS negative-access still PENDING: mint a confirmed 2nd account (Option A dashboard add-user+confirm, or fix the admin-token flow in Option B) and feed `BOB_TOKEN` to `tests/live_t13.mjs` to assert account B cannot read account A's rows.
-- [x] **2026-11-29 — CSS Implementation COMPLETE** — world-class design system for iOS webview delivered:
-  - `app/assets/main.css` rewritten with full design tokens, component library (cards, buttons, inputs, chips, badges), iOS safe-area handling, dynamic type support, accessibility features.
-  - `.stylelintrc.json` quality gates configured (kebab-case naming, max specificity, nesting depth).
-  - `public/test-css.html` visual QA test page created.
-  - `app/assets/MAIN.CSS-USAGE.md` developer documentation ready.
-  - **Dioxus integration COMPLETE** — all utility classes added to components (`auth.rs`, `wizard.rs`, `home.rs`) using existing rsx! patterns without modification.
-  - Plan docs updated: `css-implementation-plan.md`, `decisions.md` (D19), `rules.md` (§9), `progress.md` (this entry).
-  - Build verified: `cargo build --workspace` ✅ PASS
-
+- [x] 2026-11-09 — T0-1 Android leg closed — all 3 legs PASS; D9 finalized + D16 workaround (see checkpoint above).
 - [x] 2026-11-14 — T1-2 compile errors fixed in `/Users/bruno/git/das-auto` — the app now builds and serves for iOS (see the "Compile errors fixed" section above).
 - [ ] Owner: push repo to a GitHub remote so the CI in `.github/workflows/ci.yml` can run (non-blocking locally).
 
 ## Issues / Notes
-
 - Earlier `rules.md` write landed in a stray path `/Users/bruno/s/Users/bruno/plans/rules.md` (malformed path from a prior session). The correct file now lives at `/Users/bruno/plans/rules.md`. The stray dir `/Users/bruno/s` is junk (contains only that file + .DS_Store) and should be deleted by the owner.
 - 2026-11-05 — `brew install --cask temurin` requires sudo (password prompt not available in agent runs); use the Adoptium tarball API into `~/.jdks` instead (done, see above).
 - 2026-11-05 — `dx new` is interactive and fails with "not a terminal" in plain terminal sessions; use a PTY background session + submit answers (answers recorded above).
