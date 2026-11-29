@@ -15,6 +15,11 @@ Gestão de carros, documentos e despesas — local-first, Rust + Dioxus, backend
 ## Desenvolvimento
 
 ```sh
+# Supabase: `option_env!` lê as variáveis EM TEMPO DE COMPILAÇÃO — o .env
+# NÃO é carregado sozinho pelo dx. Fonte o .env antes de qualquer build
+# (senão o app roda sem backend e mostra o banner "Supabase não configurado").
+cd app && set -a && . ./.env && set +a
+
 # gates (mesmos do CI)
 cargo fmt --all -- --check
 cargo clippy -p dasauto-core -p dasauto-net --all-targets -- -D warnings
