@@ -46,6 +46,7 @@ pub fn AuthScreen(
                     oninput: move |e| password.set(e.value()),
                     autocomplete: if is_signin { "current-password" } else { "new-password" },
                 }
+
                 if busy() {
                     p { class: "hint", {i18n::AUTH_LOADING} }
                 } else {
@@ -54,6 +55,7 @@ pub fn AuthScreen(
                         {if is_signin { {i18n::AUTH_SIGNIN_TITLE} } else { {i18n::AUTH_SIGNUP_TITLE} } }
                     }
                 }
+
                 div { class: "divider", {i18n::AUTH_OR} }
                 button {
                     class: "google",
@@ -62,10 +64,11 @@ pub fn AuthScreen(
                     if busy() { {i18n::AUTH_GOOGLE_LOADING} } else { {i18n::AUTH_GOOGLE} }
                 }
             }
+
             if let Some(err) = error() {
                 p { class: "error", {err} }
             }
-            
+
             button {
                 class: "link",
                 onclick: move |_| {

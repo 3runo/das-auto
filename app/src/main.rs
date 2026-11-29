@@ -279,7 +279,7 @@ fn App() -> Element {
     let vehicles = use_signal(Vec::new);
     let profile = use_signal(|| None::<Profile>);
     let syncing = use_signal(|| false);
-    let mut banner = use_signal(|| None::<Banner>);
+    let banner = use_signal(|| None::<Banner>);
     let mut auth_mode = use_signal(|| AuthMode::SignIn);
     let auth_email = use_signal(String::new);
     let auth_password = use_signal(String::new);
