@@ -38,7 +38,10 @@ fn boot_restore_sync_returns_stored_session_without_network() {
 
     // Synchronous restore must return the persisted session unchanged.
     let restored = client.restore_session_sync();
-    assert!(restored.is_some(), "restore must return the persisted session");
+    assert!(
+        restored.is_some(),
+        "restore must return the persisted session"
+    );
     assert_eq!(restored.unwrap(), s);
 }
 

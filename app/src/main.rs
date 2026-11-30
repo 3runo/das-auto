@@ -23,6 +23,10 @@ use dioxus::prelude::*;
 use home::HomeScreen;
 #[cfg(target_arch = "wasm32")]
 use std::sync::Arc;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsCast;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::closure::Closure;
 use wizard::wizard_screen;
 
 #[cfg(target_arch = "wasm32")]
@@ -30,7 +34,9 @@ use web_sys;
 
 #[allow(dead_code)]
 const FAVICON: Asset = asset!("/assets/favicon.ico");
-#[allow(dead_code)]
+/// The single canonical stylesheet (U1). On the web target (and the
+/// wasm-in-webview mobile targets) it is read at launch and injected into a
+/// `<style>` element — this is what makes the UI styled on every target.
 const MAIN_CSS: Asset = asset!("/assets/main.css");
 
 fn main() {
@@ -257,6 +263,101 @@ fn current_origin() -> String {
     String::new()
 }
 
+/// Injects the canonical stylesheet into the running document (U1).
+///
+/// Primary path: read the embedded bytes and inline a `<style>` element. This
+/// works on the mobile targets (wasm-in-webview; the dx 0.7.x bundler ships an
+/// empty `assets/` dir, so a `<link>` would never resolve) and on the web dev
+/// server. If the read fails (built web bundle: the asset is served under a
+/// hashed filename, so the source path 404s) and we are on the web target,
+/// fall back to a `<link rel=stylesheet>` whose `href` the asset resolver
+/// rewrites to the bundled (hashed) asset.
+///
+/// Sets `style_ok` to `Some(true)` on success, `Some(false)` (plus a visible
+/// warning banner) if neither path works — never fail silently.
+#[cfg(target_arch = "wasm32")]
+async fn inject_style(mut style_ok: Signal<Option<bool>>) {
+    let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+        style_ok.set(Some(false));
+        return;
+    };
+
+    // 1) Inline <style> from the embedded bytes (canonical mobile port).
+    let inlined = match dioxus::asset_resolver::read_asset_bytes(&MAIN_CSS).await {
+        Ok(bytes) => {
+            let css = String::from_utf8_lossy(&bytes).to_string();
+            if doc.get_element_by_id("dasauto-styles").is_none() {
+                if let (Ok(el), Some(head)) = (doc.create_element("style"), doc.head()) {
+                    el.set_id("dasauto-styles");
+                    el.set_text_content(Some(&css));
+                    let _ = head.append_child(&el);
+                }
+            }
+            true
+        }
+        Err(_) => false,
+    };
+
+    if inlined {
+        style_ok.set(Some(true));
+        return;
+    }
+
+    // 2) Web-only fallback: a <link> to the bundled (hashed) asset. The
+    //    `asset!` const's `href` is resolved by the CLI to the hashed path in
+    //    the built bundle. We verify the link actually loads via its
+    //    `onload`/`onerror` handlers (deterministic — no timer, no flake).
+    #[cfg(feature = "web")]
+    {
+        if doc.get_element_by_id("dasauto-css-link").is_none() {
+            let href = MAIN_CSS.to_string();
+            if let (Ok(link), Some(head)) = (doc.create_element("link"), doc.head()) {
+                link.set_id("dasauto-css-link");
+                let _ = link.set_attribute("rel", "stylesheet");
+                let _ = link.set_attribute("href", &href);
+                let _ = head.append_child(&link);
+                // `set_onload`/`set_onerror` live on `HtmlLinkElement`; the
+                // generic `Element` must be downcast first.
+                let link = link.unchecked_into::<web_sys::HtmlLinkElement>();
+                // Verify the link actually resolves: in the built web bundle the
+                // hashed asset is served, but a 404 would leave the app unstyled
+                // with no visible signal. `Closure::once_into_js` (wasm-bindgen
+                // 0.2.130) wraps a `FnOnce` in a JS `Function` that
+                // self-deallocates on fire, so no `Rc`/`forget` bookkeeping is
+                // needed. On failure we surface a banner; on success we do
+                // nothing (the `<style>`/`<link>` is already in place).
+                let doc2 = doc.clone();
+                let err = Closure::once_into_js(move |_ev: web_sys::Event| {
+                    show_style_failure_banner(&doc2);
+                });
+                link.set_onerror(Some(&err.unchecked_into::<js_sys::Function>()));
+                return;
+            }
+        }
+    }
+
+    // Neither path worked: surface a visible warning (never fail silently).
+    style_ok.set(Some(false));
+    #[cfg(feature = "web")]
+    show_style_failure_banner(&doc);
+}
+
+/// A visible "styles failed to load" banner (U1) — the last-resort signal that
+/// the webview is unstyled.
+#[cfg(target_arch = "wasm32")]
+fn show_style_failure_banner(doc: &web_sys::Document) {
+    if let (Ok(div), Some(body)) = (doc.create_element("div"), doc.body()) {
+        div.set_id("dasauto-style-failure");
+        div.set_text_content(Some("Estilos indisponíveis — recarregue a página."));
+        // Inline fallback styles so the banner is visible even unstyled.
+        let _ = div.set_attribute(
+            "style",
+            "position:fixed;top:8px;left:8px;right:8px;z-index:9999;background:#dc2626;color:#fff;padding:10px 12px;border-radius:8px;font:14px sans-serif;",
+        );
+        let _ = body.append_child(&div);
+    }
+}
+
 #[component]
 fn App() -> Element {
     let backend = use_memo(AppBackend::make);
@@ -293,10 +394,42 @@ fn App() -> Element {
     let expense_form = use_expense_form();
     let mut booted = use_signal(|| false);
 
+    // ---- stylesheet injection (U1) --------------------------------------
+    // The single source of styling across every target. The `asset!` const
+    // embeds the stylesheet bytes AND gives the CLI the path to bundle, so ONE
+    // const serves both the runtime read and the bundle copy.
+    //
+    // Two delivery paths, chosen in `inject_style`:
+    //   1. `read_asset_bytes(&MAIN_CSS)` -> inline `<style id="dasauto-styles">`.
+    //      This is the canonical mobile port: the dx 0.7.x mobile bundler ships
+    //      an EMPTY `assets/` dir, so a static `<link>` never reaches the
+    //      WKWebView/WebView — the bytes read here are `include_bytes!`-embedded
+    //      and independent of the bundler. It also works on the web *dev* server
+    //      (the file is served from the manifest dir).
+    //   2. On the web target only, if the read fails (built bundle: manganis
+    //      serves the asset under a *hashed* filename, so the source path
+    //      404s), fall back to a `<link rel=stylesheet href=MAIN_CSS>` whose
+    //      URL the asset resolver rewrites to the hashed asset at runtime.
+    // We never fail silently: if BOTH paths fail, a visible banner is injected
+    // — a silent "unstyled webview" is exactly the failure mode the reverted
+    // CSS-integration commits (2026-11-29) suffered.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let style_ok = use_signal(|| None::<bool>);
+        use_effect(move || {
+            if let Some(true) = style_ok() {
+                return;
+            }
+            spawn(async move {
+                inject_style(style_ok).await;
+            });
+        });
+    }
+
     // ---- boot -------------------------------------------------------------
     let backend_boot = backend;
-    let stage_b = stage;
-    let banner_b = banner;
+    let mut stage_b = stage;
+    let mut banner_b = banner;
     use_effect(move || {
         if booted() || stage_b() != Stage::Booting {
             return;
@@ -330,8 +463,8 @@ fn App() -> Element {
                         );
                     }
                     Err(e) => {
-                        banner.set(Some(Banner::SyncFailed(auth_error_text(&e))));
-                        stage.set(Stage::NoAuth);
+                        banner_b.set(Some(Banner::SyncFailed(auth_error_text(&e))));
+                        stage_b.set(Stage::NoAuth);
                     }
                 }
             });

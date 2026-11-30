@@ -131,13 +131,27 @@ pub const EXP_ERR_ODOMETER: &str = "Odômetro deve ser de 0 a 3.000.000 km.";
 
 /// Month names (pt-BR), 1-indexed access by `YearMonth.month()`.
 pub const MONTH_NAMES: [&str; 12] = [
-    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro",
-    "Outubro", "Novembro", "Dezembro",
+    "Janeiro",
+    "Fevereiro",
+    "Março",
+    "Abril",
+    "Maio",
+    "Junho",
+    "Julho",
+    "Agosto",
+    "Setembro",
+    "Outubro",
+    "Novembro",
+    "Dezembro",
 ];
 
 /// "Novembro de 2026" — month name + year (T2-1 summaries).
 pub fn month_label(year: i32, month: u32) -> String {
-    format!("{} de {}", MONTH_NAMES[(month as usize).wrapping_sub(1)], year)
+    format!(
+        "{} de {}",
+        MONTH_NAMES[(month as usize).wrapping_sub(1)],
+        year
+    )
 }
 
 /// Formats an amount in cents as a pt-BR string: `1234567` -> "R$ 1.234,57".

@@ -42,9 +42,7 @@ pub fn HomeScreen(
 ) -> Element {
     let content: Element = match active_tab() {
         Tab::Home => home_tab(&vehicles, &on_add, &on_remove),
-        Tab::Expenses => {
-            expenses_tab(&expenses, &form, &on_expense_save, &on_expense_delete)
-        }
+        Tab::Expenses => expenses_tab(&expenses, &form, &on_expense_save, &on_expense_delete),
         Tab::Documents => placeholder_tab(),
         Tab::Parts => placeholder_tab(),
         Tab::Profile => profile_tab(&profile, &on_logout),
@@ -182,8 +180,6 @@ fn TabButton(tab: Tab, active: bool, on_click: EventHandler<Tab>) -> Element {
         }
     }
 }
-
-
 
 /// pt-BR label for an expense category (order follows ExpenseCategory::ALL).
 fn cat_label(c: ExpenseCategory) -> &'static str {

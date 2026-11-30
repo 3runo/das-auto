@@ -18,9 +18,9 @@ use dioxus::prelude::*;
 use dasauto_core::api::{AuthError, RepoError, VehicleService};
 use dasauto_core::entities::{ExpenseCategory, FuelType, Vehicle};
 use dasauto_core::session::{Profile, Session};
-use dasauto_core::store::{keys, LocalStore};
 #[cfg(not(target_arch = "wasm32"))]
 use dasauto_core::store::MemoryStore;
+use dasauto_core::store::{keys, LocalStore};
 use dasauto_core::vehicle_cache::VehicleCache;
 use dasauto_core::Local;
 use dasauto_net::SupabaseClient;
@@ -336,7 +336,6 @@ pub fn enter_home(
         syncing.set(false);
     });
 }
-
 
 /// Maps an `AuthError` to a pt-BR user-facing string (T1-3).
 pub fn auth_error_text(e: &AuthError) -> String {

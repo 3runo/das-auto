@@ -81,9 +81,9 @@ pub fn group_by_month(expenses: &[Expense]) -> Vec<(Month, Vec<Expense>)> {
         by_month.entry(m).or_default().push(e.clone());
     }
     let mut out: Vec<(Month, Vec<Expense>)> = by_month.into_iter().collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0).reverse());
+    out.sort_by_key(|(m, _)| std::cmp::Reverse(*m));
     for (_, rows) in &mut out {
-        rows.sort_by(|a, b| b.occurred_on.cmp(&a.occurred_on));
+        rows.sort_unstable_by_key(|a| std::cmp::Reverse(a.occurred_on));
     }
     out
 }
@@ -106,7 +106,7 @@ mod tests {
             odometer_km: None,
             location: None,
             notes: None,
-            deleted_at: deleted.then(|| Utc::now()),
+            deleted_at: deleted.then(Utc::now),
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }

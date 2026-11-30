@@ -127,6 +127,13 @@ Critical decisions with rationale. Numbered IDs are referenced by `plan.md` and 
 - **Rationale:** No evidence the mismatch breaks the build; the iOS build and serve both pass. Upgrading would require building dioxus-cli from source, which is out of scope.
 - **Date:** 2026-11-14.
 
+### D19 — Canonical style injection: runtime `<style>` port + web `<link>` fallback (U1, 2026-11-30)
+- **Decision:** ONE `asset!("/assets/main.css")` const (in `app/src/main.rs`, file at `app/assets/main.css`) serves both the runtime read and the manganis bundle copy. At launch, `inject_style` (wasm) does: (1) `read_asset_bytes(&MAIN_CSS)` → inline `<style id="dasauto-styles">` — this is the canonical **mobile** path (the dx 0.7.x mobile bundler ships an empty `assets/` dir, so a static `<link>` never reaches the WKWebView/WebView; the bytes are `include_bytes!`-embedded and bundler-independent). (2) On the **web** target, if the read fails (built bundle serves the asset under a *hashed* filename, so the source path 404s) fall back to `<link rel=stylesheet href=MAIN_CSS>` whose `href` the asset resolver rewrites to the hashed asset. If BOTH fail, a visible "Estilos indisponíveis" banner is injected — never fail silently.
+- **Rationale:** The reverted CSS-integration commits (2026-11-29) suffered silent unstyled webviews. `Dioxus.toml [web.resource] style =` is unusable in a built web bundle (manganis emits a root `/main.css` link that 404s because the asset is hashed); a plain `<link href="/assets/main.css">` also 404s (source path). The `read_asset_bytes`+`<style>` port works everywhere the file resolves; the hashed-`<link>` fallback covers the built-web case.
+- **Verified:** `dx build --release --web` → static-serve → CDP: `style#dasauto-styles` present (3924 bytes = source), `body` computed `background-color` = `#f4f6f8` (the sheet's `--bg`), no failure banner, no console 404s, `index.html` has no root `main.css` link. Evidence: `plan/assets/u1-web-styled.png`. iOS/Android legs of the U1 gate remain for the next session (they need the emulator/device toolchain); the mechanism is proven on web.
+- **Pitfalls (wasm-bindgen 0.2.130):** `Closure::once`/`Closure::new` reject the non-`'static`/`Rc` `Signal` captures and the new `ScopedClosure` API; use `Closure::once_into_js` (a self-deallocating JS `Function`) and `set_onerror` on an `HtmlLinkElement` (downcast from `Element`). New web-sys features added: `HtmlHeadElement`, `HtmlLinkElement`; new deps `wasm-bindgen`, `js-sys` (both already transitive).
+- **Date:** 2026-11-30.
+
 ## Deferred / Open (referenced by plan.md §10)
 - [ ] Bundle id: needs company/CNPJ from owner before T3-2 (candidate `com.<company>.dasauto`).
 - [ ] Push/APNs plugin choice (after D9 outcome + phase 2).
