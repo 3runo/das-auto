@@ -13,26 +13,29 @@ Your app is configured with Supabase credentials. Just follow these steps to lau
 3. ✅ **Created PowerShell script** (`setup.ps1`) for easy setup
 4. ✅ **Updated .env file** with proper variable names:
    - `SUPABASE_URL`
-   - `SUPABASE_ANON_KEY` (for client-side requests)
-   - `SUPABASE_SERVICE_ROLE_KEY` (for server-side operations)
-   - `SUPABASE_PUBLISHABLE_KEY`
+   - `SUPABASE_PUBLISHABLE_KEY` (the one the code checks — see `app/src/appstate.rs`)
+   - `SUPABASE_SERVICE_ROLE_KEY` (server-side only — the app never reads it)
 
 ---
 
 ## 📝 Your .env File Variables
 
-Your app needs these exact environment variable names:
+**Important:** the app reads env vars **at compile time** (`option_env!` in
+`app/src/appstate.rs`). The two vars it actually checks are:
 
 ```bash
-SUPABASE_URL=https://...           # ✅ You have this
-PUBLISHABLE_KEY=sb_pub...          # ✅ You have this  
-SUPABASE_ANON_KEY=...              # ✅ Should match PUBLISHABLE_KEY
-SUPABASE_SERVICE_ROLE_KEY=...      # ✅ You have this (SECRET_KEY)
-SUPABASE_SECRET_KEYS=...           # ✅ Optional but good to have
-DIRECT_CONNECTION_STRING=...       # Used for direct DB access if needed
+SUPABASE_URL=https://...                       # ✅ Your project URL (Settings → API)
+SUPABASE_PUBLISHABLE_KEY=sb_pub...             # ✅ The key that makes the app "configured"
 ```
 
-**All these are now in your `.env` file!** 🎉
+The others exist for other tooling, but the app **does not read** them:
+`SUPABASE_ANON_KEY` (legacy name — keep in sync with the publishable key),
+`SUPABASE_SERVICE_ROLE_KEY` (server-side only — never needed by the app,
+don't ship it in the client), `DIRECT_CONNECTION_STRING`, `GOOGLE_CLIENT_ID`.
+
+So the exact flow is: source `.env` (exports all names), **then rebuild**.
+If the banner still shows after a plain rebuild, the values were not in the
+shell environment at build time.
 
 ---
 
@@ -190,11 +193,10 @@ Once you've signed up once with an email/password combination, you can use those
 
 ## 🎓 Key Takeaways
 
-1. **Environment variables are critical** - they MUST be loaded before app runs
-2. **Your `.env` has correct names:**
-   - `SUPABASE_URL`
-   - `SUPABASE_ANON_KEY`  
-   - `SUPABASE_SERVICE_ROLE_KEY`
+1. **Environment variables are critical** — the app reads them at **build time** (`option_env!`), so source `.env` **before every rebuild**
+2. **Your `.env` has what the code reads:**
+   - `SUPABASE_URL` — project URL
+   - `SUPABASE_PUBLISHABLE_KEY` — this one makes the app "configured"
 3. **First build will download crates** (takes 5-10 mins on first run)
 4. **No hardcoded credentials exist** - accounts are created by users
 5. **Run `.\setup.ps1`** for easiest setup

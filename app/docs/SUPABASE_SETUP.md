@@ -117,7 +117,7 @@ supabase migration up --from-file=app/migrations/001_initial_schema.sql
 ## 🔧 Troubleshooting
 
 - **"Supabase não configurado"** banner appears until `.env` is set
-- Build fails? Ensure `SUPABASE_URL` and `SUPABASE_ANON_KEY` are in `.env`
+- Build fails? Ensure `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` are in `.env` (the code reads those two; `SUPABASE_ANON_KEY` is the legacy name it does not read)
 - RLS denials? Check user_id matches between auth.users and vehicles tables
 
 ---

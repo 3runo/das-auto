@@ -124,7 +124,7 @@ This Supabase integration provides:
 ## 🔐 Security Notes
 
 - Never commit `.env` to version control (already in `.gitignore`)
-- Use `SUPABASE_ANON_KEY` for client-side requests
+- Use `SUPABASE_PUBLISHABLE_KEY` for client-side requests (the legacy name `SUPABASE_ANON_KEY` is not read by the app — keep both in sync)
 - Use `SUPABASE_SERVICE_ROLE_KEY` only server-side (not in browser)
 - RLS policies prevent unauthorized data access
 

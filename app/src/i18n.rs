@@ -172,8 +172,11 @@ pub fn money_str(cents: i64) -> String {
 }
 
 // Errors / info
+// O código lê SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY via option_env!
+// (appstate.rs): os valores são embutidos EM TEMPO DE COMPILAÇÃO. "e reconstrua"
+// é o passo que a maioria esquece — sourcear o .env sem rebuild não muda nada.
 pub const ERR_UNCONFIGURED: &str =
-    "Supabase não configurado. Defina SUPABASE_URL e SUPABASE_ANON_KEY no .env e reconstrua.";
+    "Supabase não configurado. Defina SUPABASE_URL e SUPABASE_PUBLISHABLE_KEY no .env e reconstrua.";
 pub const ERR_OFFLINE: &str = "Sem conexão. Tente novamente.";
 pub const ERR_BAD_CREDS: &str = "E-mail ou senha incorretos.";
 pub const ERR_EMAIL_EXISTS: &str = "Este e-mail já está cadastrado.";

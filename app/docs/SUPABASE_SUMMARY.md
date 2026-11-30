@@ -52,8 +52,8 @@ ls app/.env
 Your `.env` file should contain:
 
 - `SUPABASE_URL`
-- `SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_PUBLISHABLE_KEY` (the one the app code checks)
+- `SUPABASE_ANON_KEY` (legacy name — the app doesn't read it, keep in sync with the above)
 
 If not present, run:
 
@@ -105,11 +105,12 @@ npm install && npm run build      # If you have package.json with Vite
 ### Environment Variables Needed
 
 ```bash
-# app/.env
+# app/.env — variables the APP reads (option_env!, at build time):
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_ANON_KEY=anon-key-from-dashboard
-SUPABASE_SERVICE_ROLE_KEY=service-role-key-from-dashboard  
 SUPABASE_PUBLISHABLE_KEY=browser-client-key-from-dashboard
+# legacy name — NOT read by the app; keep in sync with the key above for other tooling
+SUPABASE_ANON_KEY=anon-key-from-dashboard
+SUPABASE_SERVICE_ROLE_KEY=service-role-key-from-dashboard  # server-side only, never needed by the app
 GOOGLE_CLIENT_ID=google-oauth-client-id   # Optional for Google OAuth
 ```
 
