@@ -4,14 +4,6 @@ version = "0.1.0"
 authors = ["Bruno Batista <bruno.batista@tacto.ai>"]
 edition = "2021"
 
-[application]
-name = "das-auto"
-default_platform = "web"
-
-[bundle]
-identifier = "com.tacto.dasauto"
-publisher = "Bruno Batista"
-
 [dependencies]
 dioxus = { version = "0.8.0-alpha.3", features = ["logger"] }
 dasauto-core = { path = "../crates/core" }

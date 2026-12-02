@@ -1,6 +1,8 @@
-//! Two-step "add vehicle" wizard (T1-2 step 2). Step 1 = brand/model/year/
-//! fuel; step 2 = plate/UF/renavam (core `plate` + `validate_vehicle`).
-//! Submit creates the vehicle via the `VehicleService` trait.
+//! Two-step "add vehicle" wizard (T1-2 step 2) — pure view layer.
+//!
+//! Step 1 = brand/model/year/fuel; step 2 = plate/UF/renavam. Validation and
+//! persistence live in `actions::wizard_*`; this file only renders the form
+//! and forwards events.
 //!
 //! 0.8.0-alpha.3 signal API notes:
 //! - A signal reached through a *field access* on a reference (`w.make`) is
@@ -15,8 +17,8 @@
 
 use dioxus::prelude::*;
 
-use crate::appstate::Wizard;
 use crate::i18n;
+use crate::state::Wizard;
 use dasauto_core::entities::FuelType;
 
 pub fn wizard_screen(
@@ -95,8 +97,8 @@ fn wizard_step1(w: &Wizard, on_next: EventHandler<()>, on_cancel: EventHandler<(
                 option { value: "electric", {i18n::FUEL_ELECTRIC} }
             }
             div { class: "btn-row",
-                button { class: "secondary", onclick: move |_| on_cancel.call(()) }
-                button { class: "primary", onclick: move |_| on_next.call(()) }
+                button { class: "secondary", onclick: move |_| on_cancel.call(()), {i18n::WIZARD_BACK} }
+                button { class: "primary", onclick: move |_| on_next.call(()), {i18n::WIZARD_NEXT} }
             }
         }
     }
@@ -145,11 +147,11 @@ fn wizard_step2(w: &Wizard, on_back: EventHandler<()>, on_save: EventHandler<()>
                 maxlength: 11,
             }
             div { class: "btn-row",
-                button { class: "secondary", onclick: move |_| on_back.call(()) }
+                button { class: "secondary", onclick: move |_| on_back.call(()), {i18n::WIZARD_BACK} }
                 if busy() {
                     p { class: "hint", {i18n::WIZARD_SAVING} }
                 } else {
-                    button { class: "primary", onclick: move |_| on_save.call(()) }
+                    button { class: "primary", onclick: move |_| on_save.call(()), {i18n::WIZARD_SAVE} }
                 }
             }
         }

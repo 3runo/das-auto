@@ -1,10 +1,14 @@
-//! Login / signup screen (T1-2). Email + password via GoTrue, plus the
-//! Google button (PKCE — gated on project configuration).
+//! Login / signup screen (T1-3) — pure view layer.
+//!
+//! Email + password via GoTrue, plus the Google button (PKCE — gated on
+//! project configuration). All submission logic lives in
+//! `actions::submit_auth` / `actions::start_google_auth` /
+//! `actions::switch_auth_mode_forced`.
 
 use dioxus::prelude::*;
 
-use crate::appstate::AuthMode;
 use crate::i18n;
+use crate::state::AuthMode;
 
 #[component]
 pub fn AuthScreen(
@@ -68,14 +72,14 @@ pub fn AuthScreen(
             if let Some(err) = error() {
                 p { class: "error", {err} }
             }
+            if let Some(msg) = info() {
+                p { class: "hint", {msg} }
+            }
 
             button {
                 class: "link",
-                onclick: move |_| {
-                    email.set("bruno.adex@gmail.com".to_string());
-                    on_switch.call(AuthMode::SignIn); // Switch to sign-in (password recovery via Supabase link)
-                },
-                "Esqueceu a senha?"
+                onclick: move |_| on_switch.call(AuthMode::SignIn),
+                {i18n::AUTH_FORGOT_PASSWORD}
             }
             button {
                 class: "link",

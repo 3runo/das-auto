@@ -1,4 +1,9 @@
 [application]
+name = "das-auto"
+default_platform = "web"
+
+[bundle]
+identifier = "com.tacto.dasauto"
 
 [web.app]
 title = "Das Auto"

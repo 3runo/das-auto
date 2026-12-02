@@ -1,5 +1,8 @@
-//! Home dashboard + bottom tab bar (T1-2). The Home tab lists the user's
-//! vehicles (from cache, refreshed on sync); the other tabs are
+//! Home dashboard + bottom tab bar (T1-2/T2-1) — pure view layer.
+//!
+//! The Home tab lists the user's vehicles; the Expenses tab renders the form
+//! card + month-grouped list (aggregation lives in `dasauto_core::expenses`
+//! and the summary text in `actions::summary_text`); the other tabs are
 //! phase-1/2 placeholders.
 //!
 //! 0.8.0-alpha.3 notes:
@@ -9,18 +12,15 @@
 //!   so read the Vec first: `vehicles().iter()`.
 //! - rsx `move` closures must be `'static`; an `&EventHandler` parameter is a
 //!   non-`'static` borrow, so clone the (Copy) handler to an owned local first.
-//!
-//! `home_screen` needs the `#[component]` attribute: dioxus 0.7.10's rsx
-//! requires the attribute macro to satisfy the `ComponentFunction` bound
-//! (0.8.0-alpha.3 accepts it too).
-//!
+
 use dasauto_core::entities::{Expense, ExpenseCategory, Vehicle};
 use dasauto_core::session::Profile;
-use dasauto_core::{Local, Uuid};
+use dasauto_core::Uuid;
 use dioxus::prelude::*;
 
-use crate::appstate::{vehicle_name, Banner, ExpenseForm, Tab};
+use crate::actions::{confirm_bar, summary_text};
 use crate::i18n;
+use crate::state::{vehicle_name, Banner, ExpenseForm, Tab};
 
 #[component]
 pub fn HomeScreen(
@@ -29,7 +29,7 @@ pub fn HomeScreen(
     syncing: Signal<bool>,
     banner: Signal<Option<Banner>>,
     active_tab: Signal<Tab>,
-    mut remove_confirm: Signal<Option<Uuid>>,
+    remove_confirm: Signal<Option<Uuid>>,
     on_tab: EventHandler<Tab>,
     on_add: EventHandler<()>,
     on_remove: EventHandler<Uuid>,
@@ -41,11 +41,10 @@ pub fn HomeScreen(
     on_expense_delete: EventHandler<Uuid>,
 ) -> Element {
     let content: Element = match active_tab() {
-        Tab::Home => home_tab(&vehicles, &on_add, &on_remove),
-        Tab::Expenses => expenses_tab(&expenses, &form, &on_expense_save, &on_expense_delete),
-        Tab::Documents => placeholder_tab(),
-        Tab::Parts => placeholder_tab(),
-        Tab::Profile => profile_tab(&profile, &on_logout),
+        Tab::Home => home_tab(&vehicles, on_add, on_remove),
+        Tab::Expenses => expenses_tab(&expenses, form, on_expense_save, on_expense_delete),
+        Tab::Documents | Tab::Parts => placeholder_tab(),
+        Tab::Profile => profile_tab(&profile, on_logout),
     };
 
     let banner_el: Element = match banner() {
@@ -58,23 +57,8 @@ pub fn HomeScreen(
         }
     };
 
-    let remove_bar: Element = match remove_confirm() {
-        None => rsx! {},
-        Some(uid) => {
-            let name = vehicles()
-                .iter()
-                .find(|v| v.id == uid)
-                .map(vehicle_name)
-                .unwrap_or_default();
-            rsx! {
-                div { class: "confirm-bar",
-                    span { {format!("{} {name}?", i18n::HOME_REMOVE_Q)} }
-                    button { class: "danger", onclick: move |_| on_confirm_remove.call(()) }
-                    button { class: "secondary", onclick: move |_| remove_confirm.set(None) }
-                }
-            }
-        }
-    };
+    // The "Remover veículo?" bottom bar; None when nothing is armed.
+    let remove_bar = confirm_bar(&vehicles, &remove_confirm).unwrap_or_else(|| rsx! {});
 
     rsx! {
         {banner_el}
@@ -93,18 +77,15 @@ pub fn HomeScreen(
 
 fn home_tab(
     vehicles: &Signal<Vec<Vehicle>>,
-    on_add: &EventHandler<()>,
-    on_remove: &EventHandler<Uuid>,
+    on_add: EventHandler<()>,
+    on_remove: EventHandler<Uuid>,
 ) -> Element {
-    // Owned (Copy) handles so the 'static rsx closures can capture them.
-    let on_add = *on_add;
-    let on_remove = *on_remove;
     if vehicles().is_empty() {
         rsx! {
             div { class: "card empty",
                 h2 { {i18n::HOME_EMPTY_TITLE} }
                 p { {i18n::HOME_EMPTY_TEXT} }
-                button { class: "primary", onclick: move |_| on_add.call(()) }
+                button { class: "primary", onclick: move |_| on_add.call(()), {i18n::HOME_ADD} }
             }
         }
     } else {
@@ -114,7 +95,7 @@ fn home_tab(
                 for v in vehicles().iter() {
                     VehicleCard { vehicle: v.clone(), on_remove: on_remove }
                 }
-                button { class: "link", onclick: move |_| on_add.call(()) }
+                button { class: "link", onclick: move |_| on_add.call(()), {i18n::HOME_ADD} }
             }
         }
     }
@@ -147,17 +128,16 @@ fn placeholder_tab() -> Element {
     }
 }
 
-fn profile_tab(profile: &Signal<Option<Profile>>, on_logout: &EventHandler<()>) -> Element {
-    let email = profile()
+fn profile_tab(profile: &Signal<Option<Profile>>, on_logout: EventHandler<()>) -> Element {
+    let email = profile
         .as_ref()
         .map(|p| p.email.clone())
         .unwrap_or_default();
-    let on_logout = *on_logout;
     rsx! {
         div { class: "card",
             h2 { {i18n::TAB_PROFILE} }
             p { class: "hint", {email} }
-            button { class: "danger", onclick: move |_| on_logout.call(()) }
+            button { class: "danger", onclick: move |_| on_logout.call(()), {i18n::HOME_LOGOUT} }
         }
     }
 }
@@ -193,50 +173,33 @@ fn cat_label(c: ExpenseCategory) -> &'static str {
         ExpenseCategory::Other => i18n::EXP_CAT_OTHER,
     }
 }
+
 /// Expenses tab (T2-1): one always-visible card — category chip row,
 /// amount/odometer/location inputs, save — plus a month-grouped list with a
 /// "current month vs last" summary (plan §4.1/4.2: no wizard, no overlay).
 fn expenses_tab(
     expenses: &Signal<Vec<Expense>>,
-    form: &ExpenseForm,
-    on_save: &EventHandler<()>,
-    on_delete: &EventHandler<Uuid>,
+    form: ExpenseForm,
+    on_save: EventHandler<()>,
+    on_delete: EventHandler<Uuid>,
 ) -> Element {
-    let on_save = *on_save;
-    let on_delete = *on_delete;
     let rows = expenses().to_vec();
-    let summary = dasauto_core::expenses::month_summary(&rows, Local::now().date_naive());
-    let groups = dasauto_core::expenses::group_by_month(&rows);
-    let sum_text = if rows.is_empty() {
-        String::new()
-    } else {
-        let delta = match summary.delta_pct {
-            Some(p) if p > 0 => format!("↑ {p}% vs. mês anterior"),
-            Some(p) if p < 0 => format!("↓ {}% vs. mês anterior", p.abs()),
-            Some(_) => i18n::EXP_DELTA_SAME.to_string(),
-            None => i18n::EXP_DELTA_NONE.to_string(),
-        };
-        format!(
-            "{} — {}: {}  ({})",
-            i18n::EXP_MONTH,
-            i18n::month_label(summary.current_month.0, summary.current_month.1),
-            i18n::money_str(summary.current_total_cents),
-            delta,
-        )
-    };
+    let sum_text = summary_text(&rows);
     rsx! {
         section {
             h2 { {i18n::TAB_EXPENSES} }
-            ExpenseFormCard { form: *form, on_save: on_save }
+            ExpenseFormCard { form: form, on_save: on_save }
             if rows.is_empty() {
                 div { class: "card empty",
                     p { {i18n::EXP_EMPTY_LIST} }
                 }
             } else {
-                div { class: "card exp-summary",
-                    p { {sum_text} }
+                if let Some(text) = sum_text {
+                    div { class: "card exp-summary",
+                        p { {text} }
+                    }
                 }
-                for (m, items) in groups.iter() {
+                for (m, items) in dasauto_core::expenses::group_by_month(&rows).iter() {
                     div { class: "exp-month",
                         h3 { {i18n::month_label(m.0, m.1)} }
                         for e in items.iter() {

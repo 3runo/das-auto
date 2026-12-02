@@ -27,6 +27,53 @@ impl Money {
         self.cents
     }
 
+    /// The amount in cents (free-form alias of `cents()`).
+    pub fn cents_into(self) -> i64 {
+        self.cents
+    }
+
+    /// Parses lenient user input from the expense form (plan §4.1).
+    ///
+    /// Up to 6 significant digits and up to 2 decimals; both `,` and `.` are
+    /// accepted as the decimal separator (the dot is *not* the strict pt-BR
+    /// thousands separator here — form input is user-typed, so a lone `.` is
+    /// treated as a decimal point); an optional leading `R$` or `$` is
+    /// ignored. Returns `None` on malformed input or when the integer part
+    /// would overflow the 6-digit cap.
+    ///
+    /// The strict pt-BR [`Money::parse`] stays for data round-trips (D11);
+    /// this tolerant path only exists for human-typed form fields.
+    pub fn parse_input(raw: &str) -> Option<i64> {
+        let mut text = raw.trim().to_string();
+        for prefix in ["R$", "$"] {
+            if let Some(stripped) = text.strip_prefix(prefix) {
+                text = stripped.trim().to_string();
+                break;
+            }
+        }
+        let (int, frac) = match text.find(|c: char| c == ',' || c == '.') {
+            Some(pos) => (&text[..pos], &text[pos + 1..]),
+            None => (text.as_str(), ""),
+        };
+        let int = int.replace(' ', "");
+        if int.is_empty() || !int.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        if frac.chars().any(|c| !c.is_ascii_digit() && c != ' ') {
+            return None;
+        }
+        let frac_digits: String = frac.chars().filter(|c| c.is_ascii_digit()).collect();
+        if frac_digits.len() > 2 {
+            return None;
+        }
+        let padded = format!("{frac_digits:0<2}");
+        let value = format!("{int}{padded}");
+        if value.len() > 6 {
+            return None;
+        }
+        value.parse::<i64>().ok()
+    }
+
     /// Parses user input in the pt-BR money format into centavos (D11).
     ///
     /// Accepted (after trimming, an optional `R$` prefix, and an optional

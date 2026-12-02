@@ -1,23 +1,17 @@
-//! App-level state and the boot sequence (T1-3).
+//! App-level state: the concrete backend, the top-level stage/tab enums, and
+//! the form state objects (wizard, expense form) shared between screens and
+//! actions (rules.md §4 — the UI binds these by name; all I/O services come
+//! from `AppBackend`).
 //!
-//! `AppBackend` bundles the concrete `SupabaseClient` (auth + vehicles),
-//! the on-device `LocalStore`, and the per-user `VehicleCache`. `make`
-//! reads the compile-time env vars via `option_env!`, so an app built
-//! without Supabase env vars still runs and shows the unconfigured banner
-//! (plan.md §5.1).
-//!
-//! `enter_home` implements the T1-3 load sequence: paint the local cache
-//! immediately, then refresh from Supabase in the background (stale-while-
-//! revalidate). A session that dies mid-flight (401) drops the app back to
-//! the login screen.
+//! `AppBackend::make` reads the compile-time env vars via `option_env!`, so
+//! an app built without Supabase env vars still runs and shows the
+//! unconfigured banner (plan.md §5.1).
 
 use std::sync::Arc;
 
 use dioxus::prelude::*;
 
-use dasauto_core::api::{AuthError, RepoError, VehicleService};
-use dasauto_core::entities::{ExpenseCategory, FuelType, Vehicle};
-use dasauto_core::session::{Profile, Session};
+use dasauto_core::entities::{ExpenseCategory, FuelType};
 #[cfg(not(target_arch = "wasm32"))]
 use dasauto_core::store::MemoryStore;
 use dasauto_core::store::{keys, LocalStore};
@@ -25,15 +19,15 @@ use dasauto_core::vehicle_cache::VehicleCache;
 use dasauto_core::Local;
 use dasauto_net::SupabaseClient;
 
-use crate::i18n;
+/// Re-exported for the screens and actions that render session/vehicle data.
+pub use dasauto_core::session::Profile;
 
-/// PKCE verifier key (single source: `core::store::keys`; D13 namespace).
-pub const PKCE_STORAGE_KEY: &str = keys::PKCE_VERIFIER;
-/// Path the Google OAuth flow redirects back to (raw-code capture; T1-3).
-/// Kept as the documented single source for the callback path until the
-/// redirect wires it in (T1-3); not referenced from Rust code yet.
-#[allow(dead_code)]
-pub const OAUTH_CALLBACK_PATH: &str = "/das-auto";
+/// The Supabase project URL baked in at compile time (`option_env!`); empty
+/// when the app was built without `SUPABASE_URL` (unconfigured build, plan
+/// §5.1).
+pub fn supabase_url() -> &'static str {
+    option_env!("SUPABASE_URL").unwrap_or_default()
+}
 
 /// Concrete backend: real Supabase client + on-device stores.
 ///
@@ -60,7 +54,7 @@ impl AppBackend {
     /// Builds the backend from compile-time env vars (`option_env!`).
     pub fn make() -> Self {
         let store = make_store();
-        let base_url = option_env!("SUPABASE_URL").unwrap_or_default().to_string();
+        let base_url = supabase_url().to_string();
         let publishable_key = option_env!("SUPABASE_PUBLISHABLE_KEY")
             .unwrap_or_default()
             .to_string();
@@ -220,18 +214,9 @@ impl Wizard {
         }
     }
 
+    /// Clears every wizard field back to the first step.
     pub fn reset(&mut self) {
-        self.step.set(1);
-        self.make.set(String::new());
-        self.model.set(String::new());
-        self.version.set(String::new());
-        self.year.set(String::new());
-        self.fuel.set(FuelType::Flex);
-        self.plate.set(String::new());
-        self.uf.set(String::new());
-        self.renavam.set(String::new());
-        self.error.set(None);
-        self.busy.set(false);
+        *self = Self::new();
     }
 }
 
@@ -246,7 +231,7 @@ pub fn today_input() -> String {
 }
 
 /// Expense form state (T2-1). Fields are text until saved; validation happens
-/// in the App handler so the entity's rules stay in `dasauto-core`.
+/// in the actions module so the entity's rules stay in `dasauto-core`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ExpenseForm {
     pub category: Signal<ExpenseCategory>,
@@ -290,85 +275,26 @@ pub fn use_expense_form() -> ExpenseForm {
     use_hook(ExpenseForm::new)
 }
 
-/// Enters the logged-in stage: paints the vehicle cache immediately, then
-/// refreshes from Supabase in the background (T1-3 load sequence).
-#[allow(clippy::too_many_arguments)]
-pub fn enter_home(
-    backend: &AppBackend,
-    session: Session,
-    mut stage: Signal<Stage>,
-    mut active_tab: Signal<Tab>,
-    mut profile: Signal<Option<Profile>>,
-    mut vehicles: Signal<Vec<Vehicle>>,
-    mut syncing: Signal<bool>,
-    mut banner: Signal<Option<Banner>>,
-) {
-    profile.set(Some(session.profile()));
-    let user_id = session.user_id;
-    let cached = backend.cache.load(&user_id);
-    vehicles.set(cached);
-    banner.set(None);
-    active_tab.set(Tab::Home);
-    stage.set(Stage::Home);
-
-    let auth = backend.auth.clone();
-    let cache = backend.cache.clone();
-    spawn(async move {
-        syncing.set(true);
-        match auth.list().await {
-            Ok(rows) => {
-                if cache.save(&user_id, &rows).is_err() {
-                    // Refresh succeeded; persisting the cache failed. Rare;
-                    // surface it but keep the fresh rows on screen.
-                    banner.set(Some(Banner::SyncFailed(i18n::ERR_OFFLINE.to_string())));
-                }
-                vehicles.set(rows);
-            }
-            Err(RepoError::NoSession) => {
-                // Session expired mid-flight: drop back to login.
-                stage.set(Stage::NoAuth);
-            }
-            Err(e) => {
-                // Stale cache stays on screen (D11).
-                banner.set(Some(Banner::SyncFailed(repo_error_text(&e))));
-            }
-        }
-        syncing.set(false);
-    });
-}
-
-/// Maps an `AuthError` to a pt-BR user-facing string (T1-3).
-pub fn auth_error_text(e: &AuthError) -> String {
-    match e {
-        AuthError::BadCredentials => i18n::ERR_BAD_CREDS.to_string(),
-        AuthError::EmailAlreadyExists => i18n::ERR_EMAIL_EXISTS.to_string(),
-        AuthError::NoSession => i18n::ERR_SESSION.to_string(),
-        AuthError::Network => i18n::ERR_OFFLINE.to_string(),
-        AuthError::Unconfigured => i18n::ERR_UNCONFIGURED.to_string(),
-        AuthError::Server { status, message } => {
-            format!("{} {}: {}", i18n::ERR_SERVER, status, message)
-        }
-    }
-}
-
-/// Maps a `RepoError` to a pt-BR user-facing string (T1-3).
-pub fn repo_error_text(e: &RepoError) -> String {
-    match e {
-        RepoError::NoSession => i18n::ERR_SESSION.to_string(),
-        RepoError::Network => i18n::ERR_OFFLINE.to_string(),
-        RepoError::Unconfigured => i18n::ERR_UNCONFIGURED.to_string(),
-        RepoError::Server { status, message } => {
-            format!("{} {} · {}", i18n::ERR_SERVER, status, message)
-        }
-    }
-}
-
 /// Display name for a vehicle: `Make Model Version` (version optional).
-pub fn vehicle_name(v: &Vehicle) -> String {
-    match &v.version {
-        Some(version) if !version.is_empty() => {
-            format!("{} {} {}", v.make, v.model, version)
-        }
-        _ => format!("{} {}", v.make, v.model),
+pub fn vehicle_name(v: &dasauto_core::entities::Vehicle) -> String {
+    let version = v.version.as_deref().unwrap_or("");
+    if version.is_empty() {
+        format!("{} {}", v.make, v.model)
+    } else {
+        format!("{} {} {}", v.make, v.model, version)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn money_str_formats_brl_with_thousands_separator() {
+        use crate::i18n;
+        assert_eq!(i18n::money_str(123_456), "R$ 1.234,56");
+        assert_eq!(i18n::money_str(0), "R$ 0,00");
+        assert_eq!(i18n::money_str(-99), "-R$ 0,99");
+        assert_eq!(i18n::money_str(1_000_000), "R$ 10.000,00");
     }
 }
