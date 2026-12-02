@@ -17,6 +17,7 @@ use dasauto_core::api::{
 };
 use dasauto_core::entities::{Deadline, Document, Expense, Vehicle};
 use dasauto_core::money::Money;
+use dasauto_core::parts::{PartsError, PartsSearchProvider};
 use dasauto_core::session::{Profile, Session};
 use dasauto_core::store::keys;
 use dasauto_core::Uuid;
@@ -976,6 +977,39 @@ pub fn load_deadlines(
                 banner.set(Some(Banner::SyncFailed(errors::repo_error_text(&e))));
             }
         }
+    });
+}
+
+/// Searches parts via the Mercado Livre proxy (T2-4). Results replace the
+/// `results` signal; errors surface via `error` and the banner.
+pub fn load_parts(
+    app: AppBackend,
+    query: String,
+    mut results: Signal<Option<dasauto_core::parts::PartsSearch>>,
+    mut loading: Signal<bool>,
+    mut error: Signal<Option<String>>,
+    mut banner: Signal<Option<Banner>>,
+) {
+    let client = app.parts.clone();
+    spawn(async move {
+        loading.set(true);
+        error.set(None);
+        match client.search(&query, 50).await {
+            Ok(search) => {
+                results.set(Some(search));
+            }
+            Err(PartsError::Empty(q)) => {
+                results.set(None);
+                error.set(Some(format!("{} \"{}\"", i18n::PARTS_NO_RESULTS, q)));
+            }
+            Err(e) => {
+                results.set(None);
+                let text = errors::parts_error_text(&e);
+                error.set(Some(text.clone()));
+                banner.set(Some(Banner::SyncFailed(text)));
+            }
+        }
+        loading.set(false);
     });
 }
 

@@ -24,6 +24,7 @@ use crate::actions::{confirm_bar, summary_text};
 use crate::i18n;
 use crate::screen::alerts_screen;
 use crate::screen::documents_screen;
+use crate::screen::parts_screen;
 use crate::state::{vehicle_name, AlertForm, Banner, DocumentForm, ExpenseForm, Tab};
 
 #[component]
@@ -53,6 +54,11 @@ pub fn HomeScreen(
     on_alert_save: Callback<()>,
     on_alert_toggle_paid: Callback<Uuid>,
     on_alert_delete: Callback<Uuid>,
+    parts_query: dioxus::prelude::Signal<String>,
+    parts_results: dioxus::prelude::Signal<Option<dasauto_core::parts::PartsSearch>>,
+    parts_loading: dioxus::prelude::Signal<bool>,
+    parts_error: dioxus::prelude::Signal<Option<String>>,
+    on_parts_search: Callback<()>,
 ) -> Element {
     // Get selected vehicle for documents/alerts tabs
     let selected_vehicle = vehicles().first().cloned();
@@ -72,7 +78,14 @@ pub fn HomeScreen(
             on_doc_delete,
             on_doc_upload,
         ),
-        Tab::Parts => placeholder_tab(),
+        Tab::Parts => parts_screen(
+            parts_query,
+            parts_results,
+            parts_loading,
+            parts_error,
+            banner,
+            on_parts_search,
+        ),
         Tab::Profile => profile_tab(&profile, on_logout),
         Tab::Alerts => alerts_screen(
             selected_vehicle,
@@ -155,14 +168,6 @@ fn VehicleCard(vehicle: Vehicle, on_remove: Callback<Uuid>) -> Element {
                 onclick: move |_| on_remove.call(id),
                 {i18n::HOME_REMOVE}
             }
-        }
-    }
-}
-
-fn placeholder_tab() -> Element {
-    rsx! {
-        div { class: "card empty",
-            h2 { {i18n::HOME_TAB_EMPTY} }
         }
     }
 }

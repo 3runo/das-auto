@@ -8,11 +8,13 @@
 
 pub mod client;
 pub mod oauth;
+pub mod parts;
 
 #[cfg(feature = "wasm")]
 pub mod store;
 
 pub use client::SupabaseClient;
+pub use parts::MLPartsClient;
 
 #[cfg(test)]
 mod tests {

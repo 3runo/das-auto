@@ -27,6 +27,8 @@ default = []
 wasm = ["gloo-storage"]
 
 [dev-dependencies]
+chrono = "0.4"
+uuid = "1"
 futures = "0.3"
 # Re-declared here so `cargo test` unifies the `fakes` feature (rules.md §2).
 dasauto-core = { path = "../core", features = ["fakes"] }

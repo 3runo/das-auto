@@ -10,7 +10,7 @@ use dasauto_core::store::{keys, LocalStore};
 use dasauto_core::sync::SyncQueue;
 use dasauto_core::vehicle_cache::VehicleCache;
 use dasauto_core::Local;
-use dasauto_net::SupabaseClient;
+use dasauto_net::{MLPartsClient, SupabaseClient};
 
 /// Re-exported for the screens and actions that render session/vehicle data.
 pub use dasauto_core::session::Profile;
@@ -43,6 +43,9 @@ pub struct AppBackend {
     pub base_url: String,
     pub publishable_key: String,
     pub sync_queue: Arc<dyn SyncQueue>,
+    /// Mercado Livre parts proxy client (T2-4). `None` fn_url → every search
+    /// returns `PartsError::Upstream` (mapped to a pt-BR banner by the UI).
+    pub parts: Arc<MLPartsClient>,
 }
 
 impl AppBackend {
@@ -64,6 +67,7 @@ impl AppBackend {
             Arc::new(SupabaseClient::new(None, None, store.clone()))
         };
         let cache = Arc::new(VehicleCache::new(store.clone()));
+        let parts = Arc::new(MLPartsClient::new(if configured { Some(base_url.clone()) } else { None }));
         // Synchronous: the first paint must not wait on an async task
         // (the 0.8-alpha runtime drops a spawned task before its first `await`,
         // which froze the app on the splash for every persisted session). Only a
@@ -76,6 +80,7 @@ impl AppBackend {
             vehicles: auth.clone(),
             expenses: auth,
             cache,
+            parts,
             configured,
             saved_session_val: Signal::new(saved_session_val),
             selected_vehicle_id,
@@ -104,6 +109,7 @@ impl Clone for AppBackend {
             base_url: self.base_url.clone(),
             publishable_key: self.publishable_key.clone(),
             sync_queue: self.sync_queue.clone(),
+            parts: self.parts.clone(),
         }
     }
 }
@@ -119,6 +125,7 @@ impl PartialEq for AppBackend {
             && Arc::ptr_eq(&self.expenses, &other.expenses)
             && Arc::ptr_eq(&self.cache, &other.cache)
             && self.publishable_key == other.publishable_key
+            && Arc::ptr_eq(&self.parts, &other.parts)
     }
 }
 

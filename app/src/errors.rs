@@ -3,6 +3,7 @@
 //! `core` and never leak into UI modules).
 
 use dasauto_core::api::{AuthError, RepoError};
+use dasauto_core::parts::PartsError;
 
 use crate::i18n;
 
@@ -35,4 +36,13 @@ pub fn repo_error_text(e: &RepoError) -> String {
 /// Shown when an action needs a signed-in user but the session is gone.
 pub fn session_gone_text() -> &'static str {
     i18n::ERR_SESSION
+}
+
+/// Maps a [`PartsError`] to a pt-BR user-facing string (T2-4).
+pub fn parts_error_text(e: &PartsError) -> String {
+    match e {
+        PartsError::Upstream => i18n::PARTS_ERR_SERVER.to_string(),
+        PartsError::Empty(q) => format!("{} \"{}\"", i18n::PARTS_NO_RESULTS, q),
+        PartsError::Server(msg) => format!("{}: {}", i18n::PARTS_ERR_SERVER, msg),
+    }
 }

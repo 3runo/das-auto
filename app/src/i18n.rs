@@ -85,6 +85,18 @@ pub const UFS: [(&str, &str); 27] = [
     ("TO", "Tocantins"),
 ];
 
+// Parts (T2-4)
+pub const PARTS_SEARCH_PLACEHOLDER: &str = "Qual peça você procura?";
+pub const PARTS_SEARCH_BUTTON: &str = "Buscar";
+pub const PARTS_RESULTS: &str = "Resultados";
+pub const PARTS_NO_RESULTS: &str = "Nenhum resultado para a busca.";
+pub const PARTS_PRICE: &str = "Preço";
+pub const PARTS_SHIPPING: &str = "Frete";
+pub const PARTS_SELLER: &str = "Vendedor";
+pub const PARTS_VER_ML: &str = "Ver no Mercado Livre";
+pub const PARTS_ERR_UNCONFIGURED: &str = "Busca de peças não configurada.";
+pub const PARTS_ERR_SERVER: &str = "Erro ao buscar peças. Tente novamente.";
+
 // Home
 pub const HOME_EMPTY_TITLE: &str = "Adicione seu primeiro veículo";
 pub const HOME_EMPTY_TEXT: &str =

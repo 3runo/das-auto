@@ -36,6 +36,7 @@ use crate::state::{
 };
 use dasauto_core::api::AuthService;
 use dasauto_core::entities::{Deadline, Document};
+use dasauto_core::parts::PartsSearch;
 use dasauto_core::Uuid;
 
 #[component]
@@ -74,6 +75,11 @@ pub fn App() -> Element {
     let deadlines = use_signal(Vec::<Deadline>::new);
     let alert_form = use_alert_form();
     let mut booted = use_signal(|| false);
+    // Parts search state (T2-4)
+    let parts_query = use_signal(String::new);
+    let parts_results = use_signal(|| None::<PartsSearch>);
+    let parts_loading = use_signal(|| false);
+    let parts_error = use_signal(|| None::<String>);
 
     // ---- stylesheet injection (U1) -----------------------------------------
     // Never fail silently: if both delivery paths fail, `inject_style` shows a
@@ -179,6 +185,22 @@ pub fn App() -> Element {
         if stage() == Stage::Home && active_tab() == Tab::Alerts {
             actions::load_deadlines(backend(), deadlines, banner);
         }
+    });
+
+    // ---- parts: search when the user submits (T2-4) ----------------------
+    let on_parts_search = Callback::new(move |_| {
+        let q = parts_query.read().trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        actions::load_parts(
+            backend(),
+            q,
+            parts_results,
+            parts_loading,
+            parts_error,
+            banner,
+        );
     });
 
     // ---- auth --------------------------------------------------------------
@@ -333,6 +355,11 @@ pub fn App() -> Element {
                     on_alert_save: do_alert_save,
                     on_alert_toggle_paid: do_alert_toggle_paid,
                     on_alert_delete: do_alert_delete,
+                    parts_query: parts_query,
+                    parts_results: parts_results,
+                    parts_loading: parts_loading,
+                    parts_error: parts_error,
+                    on_parts_search: on_parts_search,
                 }
             }
         }

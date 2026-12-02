@@ -15,6 +15,7 @@ pub mod expenses;
 #[cfg(feature = "fakes")]
 pub mod fakes;
 pub mod money;
+pub mod parts;
 pub mod plate;
 pub mod session;
 pub mod store;
