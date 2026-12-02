@@ -1,9 +1,10 @@
-//! Home dashboard + bottom tab bar (T1-2/T2-1) — pure view layer.
+//! Home dashboard + bottom tab bar (T1-2/T2-1/T2-2) — pure view layer.
 //!
 //! The Home tab lists the user's vehicles; the Expenses tab renders the form
 //! card + month-grouped list (aggregation lives in `dasauto_core::expenses`
-//! and the summary text in `actions::summary_text`); the other tabs are
-//! phase-1/2 placeholders.
+//! and the summary text in `actions::summary_text`); the Documents tab shows
+//! the document vault; the Alerts tab shows deadlines; the Parts tab is a
+//! phase-2 placeholder; the Profile tab shows user info.
 //!
 //! 0.8.0-alpha.3 notes:
 //! - `Profile` lives in `dasauto_core::session` (not `entities`).
@@ -13,38 +14,76 @@
 //! - rsx `move` closures must be `'static`; an `&EventHandler` parameter is a
 //!   non-`'static` borrow, so clone the (Copy) handler to an owned local first.
 
-use dasauto_core::entities::{Expense, ExpenseCategory, Vehicle};
+use dasauto_core::alerts::evaluate;
+use dasauto_core::entities::{Document, Expense, ExpenseCategory, Vehicle};
 use dasauto_core::session::Profile;
 use dasauto_core::Uuid;
 use dioxus::prelude::*;
 
 use crate::actions::{confirm_bar, summary_text};
 use crate::i18n;
-use crate::state::{vehicle_name, Banner, ExpenseForm, Tab};
+use crate::screen::alerts_screen;
+use crate::screen::documents_screen;
+use crate::state::{vehicle_name, AlertForm, Banner, DocumentForm, ExpenseForm, Tab};
 
 #[component]
 pub fn HomeScreen(
-    vehicles: Signal<Vec<Vehicle>>,
-    profile: Signal<Option<Profile>>,
-    syncing: Signal<bool>,
-    banner: Signal<Option<Banner>>,
-    active_tab: Signal<Tab>,
-    remove_confirm: Signal<Option<Uuid>>,
-    on_tab: EventHandler<Tab>,
-    on_add: EventHandler<()>,
-    on_remove: EventHandler<Uuid>,
-    on_confirm_remove: EventHandler<()>,
-    on_logout: EventHandler<()>,
-    expenses: Signal<Vec<Expense>>,
+    vehicles: dioxus::prelude::Signal<Vec<Vehicle>>,
+    profile: dioxus::prelude::Signal<Option<Profile>>,
+    syncing: dioxus::prelude::Signal<bool>,
+    banner: dioxus::prelude::Signal<Option<Banner>>,
+    active_tab: dioxus::prelude::Signal<Tab>,
+    remove_confirm: dioxus::prelude::Signal<Option<Uuid>>,
+    on_tab: Callback<Tab>,
+    on_add: Callback<()>,
+    on_remove: Callback<Uuid>,
+    on_confirm_remove: Callback<()>,
+    on_logout: Callback<()>,
+    expenses: dioxus::prelude::Signal<Vec<Expense>>,
     form: ExpenseForm,
-    on_expense_save: EventHandler<()>,
-    on_expense_delete: EventHandler<Uuid>,
+    on_expense_save: Callback<()>,
+    on_expense_delete: Callback<Uuid>,
+    documents: dioxus::prelude::Signal<Vec<Document>>,
+    doc_form: DocumentForm,
+    on_doc_save: Callback<()>,
+    on_doc_delete: Callback<Uuid>,
+    on_doc_upload: Callback<()>,
+    deadlines: dioxus::prelude::Signal<Vec<dasauto_core::entities::Deadline>>,
+    alert_form: AlertForm,
+    on_alert_save: Callback<()>,
+    on_alert_toggle_paid: Callback<Uuid>,
+    on_alert_delete: Callback<Uuid>,
 ) -> Element {
+    // Get selected vehicle for documents/alerts tabs
+    let selected_vehicle = vehicles().first().cloned();
+
+    // Compute alerts from deadlines
+    let alerts = evaluate(&deadlines(), dasauto_core::Local::now().date_naive());
+
     let content: Element = match active_tab() {
         Tab::Home => home_tab(&vehicles, on_add, on_remove),
         Tab::Expenses => expenses_tab(&expenses, form, on_expense_save, on_expense_delete),
-        Tab::Documents | Tab::Parts => placeholder_tab(),
+        Tab::Documents => documents_screen(
+            selected_vehicle,
+            documents,
+            doc_form,
+            banner,
+            on_doc_save,
+            on_doc_delete,
+            on_doc_upload,
+        ),
+        Tab::Parts => placeholder_tab(),
         Tab::Profile => profile_tab(&profile, on_logout),
+        Tab::Alerts => alerts_screen(
+            selected_vehicle,
+            deadlines,
+            alerts,
+            alert_form,
+            banner,
+            on_alert_save,
+            on_alert_toggle_paid,
+            on_alert_delete,
+        ),
     };
 
     let banner_el: Element = match banner() {
@@ -76,9 +115,9 @@ pub fn HomeScreen(
 }
 
 fn home_tab(
-    vehicles: &Signal<Vec<Vehicle>>,
-    on_add: EventHandler<()>,
-    on_remove: EventHandler<Uuid>,
+    vehicles: &dioxus::prelude::Signal<Vec<Vehicle>>,
+    on_add: Callback<()>,
+    on_remove: Callback<Uuid>,
 ) -> Element {
     if vehicles().is_empty() {
         rsx! {
@@ -102,7 +141,7 @@ fn home_tab(
 }
 
 #[component]
-fn VehicleCard(vehicle: Vehicle, on_remove: EventHandler<Uuid>) -> Element {
+fn VehicleCard(vehicle: Vehicle, on_remove: Callback<Uuid>) -> Element {
     let name = vehicle_name(&vehicle);
     let plate = vehicle.plate.clone();
     let uf = vehicle.state_uo.clone();
@@ -128,7 +167,10 @@ fn placeholder_tab() -> Element {
     }
 }
 
-fn profile_tab(profile: &Signal<Option<Profile>>, on_logout: EventHandler<()>) -> Element {
+fn profile_tab(
+    profile: &dioxus::prelude::Signal<Option<Profile>>,
+    on_logout: Callback<()>,
+) -> Element {
     let email = profile
         .as_ref()
         .map(|p| p.email.clone())
@@ -143,13 +185,14 @@ fn profile_tab(profile: &Signal<Option<Profile>>, on_logout: EventHandler<()>) -
 }
 
 #[component]
-fn TabButton(tab: Tab, active: bool, on_click: EventHandler<Tab>) -> Element {
+fn TabButton(tab: Tab, active: bool, on_click: Callback<Tab>) -> Element {
     let label = match tab {
         Tab::Home => i18n::TAB_HOME,
         Tab::Expenses => i18n::TAB_EXPENSES,
         Tab::Documents => i18n::TAB_DOCUMENTS,
         Tab::Parts => i18n::TAB_PARTS,
         Tab::Profile => i18n::TAB_PROFILE,
+        Tab::Alerts => i18n::TAB_ALERTS,
     };
     let t = tab;
     rsx! {
@@ -178,10 +221,10 @@ fn cat_label(c: ExpenseCategory) -> &'static str {
 /// amount/odometer/location inputs, save — plus a month-grouped list with a
 /// "current month vs last" summary (plan §4.1/4.2: no wizard, no overlay).
 fn expenses_tab(
-    expenses: &Signal<Vec<Expense>>,
+    expenses: &dioxus::prelude::Signal<Vec<Expense>>,
     form: ExpenseForm,
-    on_save: EventHandler<()>,
-    on_delete: EventHandler<Uuid>,
+    on_save: Callback<()>,
+    on_delete: Callback<Uuid>,
 ) -> Element {
     let rows = expenses().to_vec();
     let sum_text = summary_text(&rows);
@@ -213,7 +256,7 @@ fn expenses_tab(
 }
 
 #[component]
-fn ExpenseFormCard(form: ExpenseForm, on_save: EventHandler<()>) -> Element {
+fn ExpenseFormCard(form: ExpenseForm, on_save: Callback<()>) -> Element {
     let mut category = form.category;
     let mut title = form.title;
     let mut amount = form.amount;
@@ -269,7 +312,7 @@ fn ExpenseFormCard(form: ExpenseForm, on_save: EventHandler<()>) -> Element {
 }
 
 #[component]
-fn ExpenseRow(expense: Expense, on_delete: EventHandler<Uuid>) -> Element {
+fn ExpenseRow(expense: Expense, on_delete: Callback<Uuid>) -> Element {
     let id = expense.id;
     let cat = cat_label(expense.category);
     let amount = i18n::money_str(expense.amount_cents);

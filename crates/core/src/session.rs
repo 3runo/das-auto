@@ -28,6 +28,7 @@ pub struct Session {
     /// `auth.users.id` (Postgres UUID, string form).
     pub user_id: String,
     pub email: String,
+    pub admin_access_token: Option<String>,
 }
 
 impl Session {
@@ -63,6 +64,7 @@ mod tests {
             expires_at,
             user_id: "u1".into(),
             email: "a@b.co".into(),
+            admin_access_token: None,
         }
     }
 

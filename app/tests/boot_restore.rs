@@ -18,6 +18,7 @@ fn fresh_session() -> Session {
         expires_at: 9_999_999_999,
         user_id: "4f75d5ef-0d6e-4dd7-944f-a76b7843af92".into(),
         email: "bruno.adex@gmail.com".into(),
+        admin_access_token: None,
     }
 }
 

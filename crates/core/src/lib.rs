@@ -6,7 +6,10 @@
 //! host targets (tests, clippy) and `wasm32-unknown-unknown` (used by the
 //! app).
 
+pub mod alerts;
 pub mod api;
+pub mod detran_links;
+pub mod documents;
 pub mod entities;
 pub mod expenses;
 #[cfg(feature = "fakes")]

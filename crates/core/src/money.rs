@@ -51,7 +51,7 @@ impl Money {
                 break;
             }
         }
-        let (int, frac) = match text.find(|c: char| c == ',' || c == '.') {
+        let (int, frac) = match text.find([',', '.']) {
             Some(pos) => (&text[..pos], &text[pos + 1..]),
             None => (text.as_str(), ""),
         };

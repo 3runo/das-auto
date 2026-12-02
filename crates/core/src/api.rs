@@ -10,7 +10,7 @@
 
 use std::future::Future;
 
-use crate::entities::{Expense, Vehicle};
+use crate::entities::{Deadline, Document, Expense, Vehicle};
 use crate::session::{Profile, Session};
 
 /// A boxed future — lets the trait stay object-safe (`Arc<dyn …>`).
@@ -162,5 +162,47 @@ pub trait ExpenseService: Send + Sync {
     fn create(&self, expense: Expense) -> BoxFuture<'_, Result<Expense, RepoError>>;
 
     /// Delete an expense by id.
+    fn remove(&self, id: uuid::Uuid) -> BoxFuture<'_, Result<(), RepoError>>;
+}
+
+/// Document metadata CRUD (PostgREST via `dasauto-net`) — plan.md §7, T2-2.
+///
+/// The file bytes themselves travel through Supabase Storage (a separate
+/// endpoint); this service only manages the `documents` rows that reference
+/// `storage_path`. Same RLS story as `VehicleService` (rules.md §8);
+/// `remove` is a soft delete (D3).
+pub trait DocumentService: Send + Sync {
+    /// All non-deleted documents for the session user, newest first.
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Document>, RepoError>>;
+
+    /// Create a document row (the file must already be uploaded —
+    /// `storage_path` is required by validation).
+    fn create(&self, document: Document) -> BoxFuture<'_, Result<Document, RepoError>>;
+
+    /// Update a document's metadata (name, validity window) — plan §5.3
+    /// "edit metadata". Last-write-wins by `updated_at` (D15).
+    fn update(&self, document: Document) -> BoxFuture<'_, Result<Document, RepoError>>;
+
+    /// Delete a document by id (soft delete, D3).
+    fn remove(&self, id: uuid::Uuid) -> BoxFuture<'_, Result<(), RepoError>>;
+}
+
+/// Deadline CRUD (PostgREST via `dasauto-net`) — plan.md §7, T2-2.
+///
+/// `update` exists so the "Pagar/Pago" toggle can flip `paid` (which
+/// silences the alert — §5.3) and "Reabrir" can reactivate it. Same RLS
+/// story as `VehicleService` (rules.md §8); `remove` is a soft delete (D3).
+pub trait DeadlineService: Send + Sync {
+    /// All non-deleted deadlines for the session user, soonest due first.
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Deadline>, RepoError>>;
+
+    /// Create a deadline. The client pre-generates `id` (offline-ready).
+    fn create(&self, deadline: Deadline) -> BoxFuture<'_, Result<Deadline, RepoError>>;
+
+    /// Update a deadline (e.g. toggle `paid`). Last-write-wins by
+    /// `updated_at` (D15).
+    fn update(&self, deadline: Deadline) -> BoxFuture<'_, Result<Deadline, RepoError>>;
+
+    /// Delete a deadline by id (soft delete, D3).
     fn remove(&self, id: uuid::Uuid) -> BoxFuture<'_, Result<(), RepoError>>;
 }

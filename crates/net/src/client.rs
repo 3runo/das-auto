@@ -21,9 +21,10 @@
 use std::sync::{Arc, Mutex};
 
 use dasauto_core::api::{
-    AuthError, AuthService, BoxFuture, ExpenseService, RepoError, SignUpOutcome, VehicleService,
+    AuthError, AuthService, BoxFuture, DeadlineService, DocumentService, ExpenseService, RepoError,
+    SignUpOutcome, VehicleService,
 };
-use dasauto_core::entities::{Expense, Vehicle};
+use dasauto_core::entities::{Deadline, Document, Expense, Vehicle};
 use dasauto_core::session::{now_epoch_secs, Profile, Session};
 use dasauto_core::store::LocalStore;
 use serde::de::DeserializeOwned;
@@ -423,6 +424,162 @@ impl ExpenseService for SupabaseClient {
     }
 }
 
+impl DocumentService for SupabaseClient {
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Document>, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!(
+                "{}/rest/v1/documents?select=*&order=created_at.desc",
+                self.base()
+            );
+            let resp = self
+                .http
+                .get(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+
+    fn create(&self, document: Document) -> BoxFuture<'_, Result<Document, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!("{}/rest/v1/documents", self.base());
+            let resp = self
+                .http
+                .post(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .header("Prefer", "return=representation")
+                .json(&document_payload(&document))
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+
+    fn update(&self, document: Document) -> BoxFuture<'_, Result<Document, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!("{}/rest/v1/documents?id=eq.{}", self.base(), document.id);
+            let resp = self
+                .http
+                .patch(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .header("Prefer", "return=representation")
+                .json(&document_update_payload(&document))
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+
+    fn remove(&self, id: dasauto_core::Uuid) -> BoxFuture<'_, Result<(), RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!("{}/rest/v1/documents?id=eq.{id}", self.base());
+            let resp = self
+                .http
+                .delete(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            let status = resp.status().as_u16();
+            if !(200..300).contains(&status) {
+                let body: Value = resp.json().await.unwrap_or(Value::Null);
+                return Err(postgrest_error(status, &body));
+            }
+            Ok(())
+        })
+    }
+}
+
+impl DeadlineService for SupabaseClient {
+    fn list(&self) -> BoxFuture<'_, Result<Vec<Deadline>, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!(
+                "{}/rest/v1/deadlines?select=*&order=due_on.asc",
+                self.base()
+            );
+            let resp = self
+                .http
+                .get(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+
+    fn create(&self, deadline: Deadline) -> BoxFuture<'_, Result<Deadline, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!("{}/rest/v1/deadlines", self.base());
+            let resp = self
+                .http
+                .post(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .header("Prefer", "return=representation")
+                .json(&deadline_payload(&deadline))
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+
+    fn update(&self, deadline: Deadline) -> BoxFuture<'_, Result<Deadline, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!("{}/rest/v1/deadlines?id=eq.{}", self.base(), deadline.id);
+            let resp = self
+                .http
+                .patch(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .header("Prefer", "return=representation")
+                .json(&deadline_update_payload(&deadline))
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+
+    fn remove(&self, id: dasauto_core::Uuid) -> BoxFuture<'_, Result<(), RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!("{}/rest/v1/deadlines?id=eq.{id}", self.base());
+            let resp = self
+                .http
+                .delete(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            let status = resp.status().as_u16();
+            if !(200..300).contains(&status) {
+                let body: Value = resp.json().await.unwrap_or(Value::Null);
+                return Err(postgrest_error(status, &body));
+            }
+            Ok(())
+        })
+    }
+}
+
 /// Parse a 2xx JSON body, or a typed error otherwise.
 async fn read_json<T: DeserializeOwned + Send>(resp: reqwest::Response) -> Result<T, RepoError> {
     let status = resp.status().as_u16();
@@ -485,6 +642,54 @@ fn expense_payload(e: &Expense) -> Value {
     })
 }
 
+/// Extract the payload sent to PostgREST for a document.
+///
+/// `user_id` omitted (JWT/RLS, rules.md §8); `created_at` is server-managed.
+fn document_payload(d: &Document) -> Value {
+    json!({
+        "id": d.id,
+        "vehicle_id": d.vehicle_id,
+        "name": d.name,
+        "doc_type": d.doc_type,
+        "storage_path": d.storage_path,
+        "valid_from": d.valid_from,
+        "valid_until": d.valid_until,
+    })
+}
+
+/// Payload for updating document metadata: the editable columns plus
+/// `updated_at` (the last-write-wins tie-break key, D15). `storage_path` is
+/// included so a metadata edit never drops the file reference.
+fn document_update_payload(d: &Document) -> Value {
+    let mut payload = document_payload(d);
+    payload["updated_at"] = json!(d.updated_at);
+    payload
+}
+
+/// Extract the payload sent to PostgREST for a deadline.
+///
+/// `user_id` omitted (JWT/RLS, rules.md §8); `paid` IS sent — it is the
+/// user-owned toggle the "Pagar/Pago" control flips (plan §5.3).
+fn deadline_payload(d: &Deadline) -> Value {
+    json!({
+        "id": d.id,
+        "vehicle_id": d.vehicle_id,
+        "kind": d.kind,
+        "label": d.label,
+        "due_on": d.due_on,
+        "paid": d.paid,
+        "deep_link": d.deep_link,
+    })
+}
+
+/// Payload for updating a deadline (the "Pago" toggle / "Reabrir"): the
+/// editable columns plus `updated_at` (the LWW tie-break key, D15).
+fn deadline_update_payload(d: &Deadline) -> Value {
+    let mut payload = deadline_payload(d);
+    payload["updated_at"] = json!(d.updated_at);
+    payload
+}
+
 /// Parse a GoTrue session object (`access_token` + `refresh_token` + `user`).
 ///
 /// Tolerant of field drift between GoTrue versions: `user.email` falls back
@@ -511,6 +716,10 @@ fn parse_session(body: &Value, email_hint: &str) -> Option<Session> {
         expires_at,
         user_id,
         email,
+        admin_access_token: body
+            .get("admin_access_token")
+            .and_then(Value::as_str)
+            .map(|s| s.to_string()),
     })
 }
 
@@ -556,7 +765,7 @@ fn classify_auth_error(status: u16, body: &Value) -> AuthError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dasauto_core::entities::{ExpenseCategory, FuelType};
+    use dasauto_core::entities::{DeadlineKind, DocType, ExpenseCategory, FuelType};
     use dasauto_core::store::MemoryStore;
     use dasauto_core::{NaiveDate, Utc, Uuid};
 
@@ -604,6 +813,7 @@ mod tests {
             expires_at: i64::MAX,
             user_id: "u".into(),
             email: "a@b.c".into(),
+            admin_access_token: None,
         };
         c.set_session(Some(s.clone()));
         assert_eq!(c.stored_session(), Some(s.clone()));
@@ -768,5 +978,89 @@ mod tests {
         assert!(p.get("user_id").is_none(), "RLS sets user_id server-side");
         assert!(p.get("created_at").is_none());
         assert!(p.get("updated_at").is_none());
+    }
+
+    fn document() -> Document {
+        Document {
+            id: Uuid::new_v4(),
+            vehicle_id: Uuid::new_v4(),
+            user_id: Uuid::new_v4(),
+            name: "CRLV 2026".into(),
+            doc_type: DocType::Crlv,
+            storage_path: "documents/abc/crlv.pdf".into(),
+            valid_from: Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()),
+            valid_until: Some(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()),
+            deleted_at: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn document_payload_omits_user_and_timestamps() {
+        let d = document();
+        let p = document_payload(&d);
+        assert_eq!(p["id"], json!(d.id));
+        assert_eq!(p["vehicle_id"], json!(d.vehicle_id));
+        assert_eq!(p["name"], json!("CRLV 2026"));
+        assert_eq!(p["doc_type"], json!("crlv"));
+        assert_eq!(p["storage_path"], json!("documents/abc/crlv.pdf"));
+        assert_eq!(p["valid_from"], json!("2026-01-01"));
+        assert_eq!(p["valid_until"], json!("2026-12-31"));
+        assert!(p.get("user_id").is_none(), "RLS sets user_id server-side");
+        assert!(p.get("created_at").is_none());
+        assert!(p.get("updated_at").is_none());
+    }
+
+    #[test]
+    fn document_update_payload_carries_updated_at_for_lww() {
+        // D15: the merge key must travel with the update.
+        let d = document();
+        let p = document_update_payload(&d);
+        assert_eq!(p["updated_at"], json!(d.updated_at));
+        assert_eq!(p["name"], json!("CRLV 2026"));
+        assert!(p.get("user_id").is_none());
+    }
+
+    fn deadline() -> Deadline {
+        Deadline {
+            id: Uuid::new_v4(),
+            vehicle_id: Uuid::new_v4(),
+            user_id: Uuid::new_v4(),
+            kind: DeadlineKind::Ipva,
+            label: "IPVA 2026".into(),
+            due_on: NaiveDate::from_ymd_opt(2026, 3, 31).unwrap(),
+            paid: true,
+            deep_link: Some("https://www.detran.sp.gov.br".into()),
+            deleted_at: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn deadline_payload_includes_paid_and_deep_link() {
+        let d = deadline();
+        let p = deadline_payload(&d);
+        assert_eq!(p["id"], json!(d.id));
+        assert_eq!(p["vehicle_id"], json!(d.vehicle_id));
+        assert_eq!(p["kind"], json!("ipva"));
+        assert_eq!(p["label"], json!("IPVA 2026"));
+        assert_eq!(p["due_on"], json!("2026-03-31"));
+        assert_eq!(p["paid"], json!(true));
+        assert_eq!(p["deep_link"], json!("https://www.detran.sp.gov.br"));
+        assert!(p.get("user_id").is_none(), "RLS sets user_id server-side");
+        assert!(p.get("created_at").is_none());
+        assert!(p.get("updated_at").is_none());
+    }
+
+    #[test]
+    fn deadline_update_payload_carries_updated_at_for_lww() {
+        // D15: the merge key must travel with the "Pago" toggle.
+        let d = deadline();
+        let p = deadline_update_payload(&d);
+        assert_eq!(p["updated_at"], json!(d.updated_at));
+        assert_eq!(p["paid"], json!(true));
+        assert!(p.get("user_id").is_none());
     }
 }

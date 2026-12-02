@@ -44,6 +44,9 @@ pub mod keys {
     /// Pending sync ops (JSON array; used by the persistent queue in T2-3).
     pub const SYNC_QUEUE: &str = "dasauto:syncqueue";
 
+    /// The currently selected vehicle ID.
+    pub const SELECTED_VEHICLE: &str = "dasauto:selected_vehicle";
+
     /// Expenses are cached per vehicle.
     pub fn expenses(vehicle_id: &Uuid) -> String {
         format!("dasauto:expenses:{vehicle_id}")
@@ -62,7 +65,27 @@ pub mod keys {
     }
 }
 
-/// Every locally stored entity exposes its primary key.
+/// A simple wrapper around a closure for UI event handling.
+/// It is used to pass callbacks across components while keeping the component
+/// functions pure and testable.
+pub struct EventHandler<T> {
+    pub callback: Box<dyn Fn() -> T + Send + Sync>,
+}
+
+impl<T> EventHandler<T> {
+    pub fn new<F>(callback: F) -> Self
+    where
+        F: Fn() -> T + Send + Sync + 'static,
+    {
+        Self {
+            callback: Box::new(callback),
+        }
+    }
+
+    pub fn call(&self) -> T {
+        (self.callback)()
+    }
+}
 pub trait HasId {
     fn id(&self) -> Uuid;
 }
@@ -72,6 +95,7 @@ impl HasId for Vehicle {
         self.id
     }
 }
+
 impl HasId for Expense {
     fn id(&self) -> Uuid {
         self.id
@@ -226,6 +250,21 @@ pub trait LocalStore: Send + Sync {
     fn delete_saved_parts_search(&self, vehicle_id: &Uuid, id: &Uuid) -> Result<(), StoreError> {
         delete_from_list::<SavedPartsSearch, _>(self, &keys::saved_parts_searches(vehicle_id), id)
     }
+
+    fn get_selected_vehicle(&self) -> Result<Option<Uuid>, StoreError> {
+        match self.get_raw(keys::SELECTED_VEHICLE)? {
+            Some(raw) => {
+                let id: Uuid = serde_json::from_str(&raw).map_err(StoreError::from)?;
+                Ok(Some(id))
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn set_selected_vehicle(&self, id: Uuid) -> Result<(), StoreError> {
+        let json = serde_json::to_string(&id).map_err(StoreError::from)?;
+        self.set_raw(keys::SELECTED_VEHICLE, &json)
+    }
 }
 
 /// Reads the JSON array stored under `key`; a missing key yields an empty
@@ -327,8 +366,22 @@ impl LocalStore for MemoryStore {
     }
 
     fn clear_all(&self) -> Result<(), StoreError> {
-        self.map().retain(|k, _| !k.starts_with("dasauto:"));
+        let mut map = self.map();
+        // Only the app's own namespace (D13): other apps' keys must survive.
+        map.retain(|key, _| !key.starts_with("dasauto:"));
         Ok(())
+    }
+
+    fn get_selected_vehicle(&self) -> Result<Option<Uuid>, StoreError> {
+        Ok(self
+            .map()
+            .get(keys::SELECTED_VEHICLE)
+            .and_then(|s| serde_json::from_str(s).ok()))
+    }
+
+    fn set_selected_vehicle(&self, id: Uuid) -> Result<(), StoreError> {
+        let json = serde_json::to_string(&id).map_err(StoreError::from)?;
+        self.set_raw(keys::SELECTED_VEHICLE, &json)
     }
 }
 

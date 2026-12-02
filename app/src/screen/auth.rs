@@ -12,15 +12,15 @@ use crate::state::AuthMode;
 
 #[component]
 pub fn AuthScreen(
-    mode: Signal<AuthMode>,
-    mut email: Signal<String>,
-    mut password: Signal<String>,
-    busy: Signal<bool>,
-    error: Signal<Option<String>>,
-    info: Signal<Option<String>>,
-    on_submit: EventHandler<()>,
-    on_switch: EventHandler<AuthMode>,
-    on_google: EventHandler<()>,
+    mode: dioxus::prelude::Signal<AuthMode>,
+    mut email: dioxus::prelude::Signal<String>,
+    mut password: dioxus::prelude::Signal<String>,
+    busy: dioxus::prelude::Signal<bool>,
+    error: dioxus::prelude::Signal<Option<String>>,
+    info: dioxus::prelude::Signal<Option<String>>,
+    on_submit: Callback<()>,
+    on_switch: Callback<AuthMode, ()>,
+    on_google: Callback<()>,
 ) -> Element {
     let is_signin = mode() == AuthMode::SignIn;
     rsx! {

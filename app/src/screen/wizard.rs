@@ -23,10 +23,10 @@ use dasauto_core::entities::FuelType;
 
 pub fn wizard_screen(
     w: &Wizard,
-    on_next: EventHandler<()>,
-    on_back: EventHandler<()>,
-    on_cancel: EventHandler<()>,
-    on_save: EventHandler<()>,
+    on_next: Callback<()>,
+    on_back: Callback<()>,
+    on_cancel: Callback<()>,
+    on_save: Callback<()>,
 ) -> Element {
     if (w.step)() == 1 {
         wizard_step1(w, on_next, on_cancel)
@@ -35,7 +35,7 @@ pub fn wizard_screen(
     }
 }
 
-fn wizard_step1(w: &Wizard, on_next: EventHandler<()>, on_cancel: EventHandler<()>) -> Element {
+fn wizard_step1(w: &Wizard, on_next: Callback<()>, on_cancel: Callback<()>) -> Element {
     let mut make = w.make;
     let mut model = w.model;
     let mut version = w.version;
@@ -70,7 +70,7 @@ fn wizard_step1(w: &Wizard, on_next: EventHandler<()>, on_cancel: EventHandler<(
                 r#type: "text",
                 class: "field",
                 value: version,
-                oninput: move |e| version.set(e.value()),
+                oninput: move |e| version.set(Some(e.value())),
             }
             label { class: "field-label", for: "w-year", {i18n::WIZARD_YEAR} }
             input {
@@ -78,7 +78,7 @@ fn wizard_step1(w: &Wizard, on_next: EventHandler<()>, on_cancel: EventHandler<(
                 r#type: "number",
                 class: "field",
                 value: year,
-                oninput: move |e| year.set(e.value()),
+                oninput: move |e| year.set(e.value().parse().unwrap_or(0)),
             }
             label { class: "field-label", for: "w-fuel", {i18n::WIZARD_FUEL} }
             select {
@@ -104,7 +104,7 @@ fn wizard_step1(w: &Wizard, on_next: EventHandler<()>, on_cancel: EventHandler<(
     }
 }
 
-fn wizard_step2(w: &Wizard, on_back: EventHandler<()>, on_save: EventHandler<()>) -> Element {
+fn wizard_step2(w: &Wizard, on_back: Callback<()>, on_save: Callback<()>) -> Element {
     let mut plate = w.plate;
     let mut uf = w.uf;
     let mut renavam = w.renavam;
@@ -143,7 +143,7 @@ fn wizard_step2(w: &Wizard, on_back: EventHandler<()>, on_save: EventHandler<()>
                 r#type: "text",
                 class: "field",
                 value: renavam,
-                oninput: move |e| renavam.set(e.value()),
+                oninput: move |e| renavam.set(Some(e.value())),
                 maxlength: 11,
             }
             div { class: "btn-row",

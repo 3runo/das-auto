@@ -13,7 +13,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 /// Fuel types (SQL: `fuel_type` check constraint).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FuelType {
     Gasoline,
@@ -52,7 +52,7 @@ impl FuelType {
 }
 
 /// Expense categories (SQL: `expenses.category` check constraint).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExpenseCategory {
     Fuel,
@@ -102,7 +102,7 @@ impl ExpenseCategory {
 }
 
 /// Document types (SQL: `documents.doc_type` check constraint).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DocType {
     Crlv,
@@ -112,8 +112,32 @@ pub enum DocType {
     Other,
 }
 
+impl DocType {
+    /// The pt-BR label the UI shows for a value (used by the document form select).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DocType::Crlv => "crlv",
+            DocType::Insurance => "insurance",
+            DocType::Registration => "registration",
+            DocType::Warranty => "warranty",
+            DocType::Other => "other",
+        }
+    }
+
+    /// Parse a label from the UI select (serde value is the lowercase name).
+    pub fn from_label(label: &str) -> Self {
+        match label {
+            "crlv" => DocType::Crlv,
+            "insurance" => DocType::Insurance,
+            "registration" => DocType::Registration,
+            "warranty" => DocType::Warranty,
+            _ => DocType::Other,
+        }
+    }
+}
+
 /// Deadline kinds (SQL: `deadlines.kind` check constraint).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeadlineKind {
     Ipva,
@@ -121,6 +145,30 @@ pub enum DeadlineKind {
     Insurance,
     Inspection,
     Other,
+}
+
+impl DeadlineKind {
+    /// The pt-BR label the UI shows for a value (used by the alert form select).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DeadlineKind::Ipva => "ipva",
+            DeadlineKind::Licensing => "licensing",
+            DeadlineKind::Insurance => "insurance",
+            DeadlineKind::Inspection => "inspection",
+            DeadlineKind::Other => "other",
+        }
+    }
+
+    /// Parse a label from the UI select (serde value is the lowercase name).
+    pub fn from_label(label: &str) -> Self {
+        match label {
+            "ipva" => DeadlineKind::Ipva,
+            "licensing" => DeadlineKind::Licensing,
+            "insurance" => DeadlineKind::Insurance,
+            "inspection" => DeadlineKind::Inspection,
+            _ => DeadlineKind::Other,
+        }
+    }
 }
 
 /// A field-level validation failure. `field` is stable (e.g. `"plate"`) so

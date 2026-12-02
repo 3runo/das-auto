@@ -2,8 +2,8 @@
 //!
 //! Module map (the split that keeps the plan's next tasks localizable):
 //! - `state`  — app-level state: `AppBackend`, stage/tab enums, form objects.
-//! - `actions`— business logic: every non-view behavior (auth, wizard,
-//!              expenses, sync, stylesheet injection).
+//! - `actions` — business logic: every non-view behavior (auth, wizard,
+//!   expenses, sync, stylesheet injection).
 //! - `screen` — Dioxus components (pure view; no I/O, no validation).
 //! - `i18n`   — the only place user-facing pt-BR strings live (D12).
 //!

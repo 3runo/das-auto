@@ -11,6 +11,7 @@ pub const SUBTITLE: &str = "Seu carro, na palma da mão";
 pub const TAB_HOME: &str = "Início";
 pub const TAB_EXPENSES: &str = "Despesas";
 pub const TAB_DOCUMENTS: &str = "Documentos";
+pub const TAB_ALERTS: &str = "Alertas";
 pub const TAB_PARTS: &str = "Peças";
 pub const TAB_PROFILE: &str = "Perfil";
 
@@ -163,7 +164,7 @@ pub fn money_str(cents: i64) -> String {
     let chars: Vec<char> = int.to_string().chars().collect();
     let mut out = String::new();
     for (i, ch) in chars.iter().enumerate() {
-        if i > 0 && (chars.len() - i) % 3 == 0 {
+        if i > 0 && (chars.len() - i).is_multiple_of(3) {
             out.push('.');
         }
         out.push(*ch);
@@ -190,3 +191,59 @@ pub const ERR_YEAR: &str = "Ano inválido.";
 pub const ERR_RENAVAM: &str = "Renavam deve ter 11 dígitos.";
 
 pub const INFO_CONFIRM: &str = "Conta criada! Verifique seu e-mail para confirmar.";
+
+// Documents (T2-2)
+pub const DOC_SELECT_VEHICLE: &str = "Selecione um veículo para ver os documentos.";
+pub const DOC_EMPTY_LIST: &str = "Nenhum documento cadastrado para este veículo.";
+pub const DOC_UPLOAD: &str = "Anexar arquivo";
+pub const DOC_NEW: &str = "Novo documento";
+pub const DOC_NAME_FIELD: &str = "Nome do documento";
+pub const DOC_TYPE_EMPTY: &str = "Selecione o tipo";
+pub const DOC_TYPE_CRLV: &str = "CRLV";
+pub const DOC_TYPE_INSURANCE: &str = "Seguro";
+pub const DOC_TYPE_REGISTRATION: &str = "Licenciamento";
+pub const DOC_TYPE_WARRANTY: &str = "Garantia";
+pub const DOC_TYPE_OTHER: &str = "Outro";
+pub const DOC_VALID_FROM: &str = "Válido desde (AAAA-MM-DD)";
+pub const DOC_VALID_UNTIL: &str = "Válido até (AAAA-MM-DD)";
+pub const DOC_SAVE: &str = "Salvar documento";
+pub const DOC_SAVING: &str = "Salvando...";
+pub const DOC_STATUS_EXPIRED: &str = "Vencido";
+pub const DOC_STATUS_EXPIRING: &str = "Expira em breve";
+pub const DOC_STATUS_VALID: &str = "Válido";
+
+// Alerts / Deadlines (T2-2)
+pub const ALT_SELECT_VEHICLE: &str = "Selecione um veículo para ver os prazos.";
+pub const ALT_EMPTY_LIST: &str = "Nenhum prazo cadastrado para este veículo.";
+pub const ALT_ADD: &str = "Adicionar prazo";
+pub const ALT_ACTIVE_ALERTS: &str = "Alertas ativos";
+pub const ALT_ALL_DEADLINES: &str = "Todos os prazos";
+pub const ALT_NEW: &str = "Novo prazo";
+pub const ALT_LABEL_FIELD: &str = "Descrição (ex: IPVA 2026)";
+pub const ALT_KIND_EMPTY: &str = "Selecione o tipo";
+pub const ALT_KIND_IPVA: &str = "IPVA";
+pub const ALT_KIND_LICENSING: &str = "Licenciamento";
+pub const ALT_KIND_INSURANCE: &str = "Seguro";
+pub const ALT_KIND_INSPECTION: &str = "Inspeção";
+pub const ALT_KIND_OTHER: &str = "Outro";
+pub const ALT_DUE_DATE: &str = "Data de vencimento (AAAA-MM-DD)";
+pub const ALT_DEEP_LINK_FIELD: &str = "Link do Detran (opcional)";
+pub const ALT_SAVE: &str = "Salvar prazo";
+pub const ALT_SAVING: &str = "Salvando...";
+pub const ALT_SEVERITY_EXPIRED: &str = "Vencido";
+pub const ALT_SEVERITY_CRITICAL: &str = "Crítico";
+pub const ALT_SEVERITY_UPCOMING: &str = "Próximo";
+pub const ALT_OVERDUE_BY: &str = "Vencido há";
+pub const ALT_DUE_TODAY: &str = "Vence hoje";
+pub const ALT_DAYS: &str = "dias";
+pub const ALT_DETRAN_LINK: &str = "Consultar no Detran";
+pub const ALT_MARK_PAID: &str = "Marcar como pago";
+pub const ALT_PAID: &str = "Pago";
+pub const ALT_ERR_LABEL: &str = "Informe uma descrição.";
+pub const ALT_ERR_DATE: &str = "Data inválida.";
+pub const ALT_ERR_NO_VEHICLE: &str = "Cadastre um veículo primeiro.";
+
+// Document errors
+pub const DOC_ERR_NAME: &str = "Informe o nome do documento.";
+pub const DOC_ERR_DATE: &str = "Data inválida.";
+pub const DOC_ERR_NO_VEHICLE: &str = "Cadastre um veículo primeiro.";

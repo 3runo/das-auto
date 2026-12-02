@@ -136,6 +136,7 @@ header h1 {
 
 .link.danger {
     color: var(--danger);
+    margin-top: 12px;
 }
 
 .divider {

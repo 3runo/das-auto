@@ -7,13 +7,15 @@
 //!
 //! Error text is mapped in `crate::errors` (never here, so `core` error types
 //! never leak into UI modules).
-
+//!
 use dioxus::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 
-use dasauto_core::api::{AuthService, ExpenseService, RepoError, VehicleService};
-use dasauto_core::entities::{Expense, Vehicle};
+use dasauto_core::api::{
+    AuthService, DeadlineService, DocumentService, ExpenseService, RepoError, VehicleService,
+};
+use dasauto_core::entities::{Deadline, Document, Expense, Vehicle};
 use dasauto_core::money::Money;
 use dasauto_core::session::{Profile, Session};
 use dasauto_core::store::keys;
@@ -21,7 +23,9 @@ use dasauto_core::Uuid;
 
 use crate::errors;
 use crate::i18n;
-use crate::state::{AppBackend, AuthMode, Banner, ExpenseForm, Stage, Tab, Wizard};
+use crate::state::{
+    AlertForm, AppBackend, AuthMode, Banner, DocumentForm, ExpenseForm, Stage, Tab, Wizard,
+};
 
 /// Enters the logged-in stage: paints the vehicle cache immediately, then
 /// refreshes from Supabase in the background (T1-3 load sequence,
@@ -248,7 +252,7 @@ pub fn take_pkce_callback(
 pub fn wizard_next(mut wiz: Wizard) {
     let make = wiz.make.read().trim().to_string();
     let model = wiz.model.read().trim().to_string();
-    let year_s = wiz.year.read().trim().to_string();
+    let year_s = wiz.year.read().to_string();
     let plate_raw = wiz.plate.read().trim().to_string();
     let uf = wiz.uf.read().clone();
 
@@ -283,7 +287,7 @@ pub fn wizard_cancel(mut wiz: Wizard, mut stage: Signal<Stage>) {
 }
 
 /// The wizard's "Save" button (step 2): validates the plate/renavam via
-/// `dasauto-core`, creates the vehicle, and refreshes the list + cache.
+/// `dasauto_core`, creates the vehicle, and refreshes the list + cache.
 #[allow(clippy::too_many_arguments)]
 pub fn wizard_save_vehicle(
     mut wiz: Wizard,
@@ -298,12 +302,24 @@ pub fn wizard_save_vehicle(
     };
     let make = wiz.make.read().trim().to_string();
     let model = wiz.model.read().trim().to_string();
-    let version = wiz.version.read().trim().to_string();
-    let year_s = wiz.year.read().trim().to_string();
+    let version = wiz
+        .version
+        .read()
+        .as_ref()
+        .map(|s| s.trim())
+        .unwrap_or_default()
+        .to_string();
+    let year_s = wiz.year.read().to_string();
     let fuel_label = wiz.fuel.read().as_str().to_string();
     let plate_raw = wiz.plate.read().trim().to_string();
     let uf = wiz.uf.read().clone();
-    let renavam_s = wiz.renavam.read().trim().to_string();
+    let renavam = wiz
+        .renavam
+        .read()
+        .as_ref()
+        .map(|s| s.trim())
+        .unwrap_or_default()
+        .to_string();
 
     if make.is_empty()
         || model.is_empty()
@@ -326,7 +342,7 @@ pub fn wizard_save_vehicle(
         wiz.error.set(Some(e.to_string()));
         return;
     }
-    let renavam = match renavam_s.as_str() {
+    let renavam = match renavam.as_str() {
         "" => None,
         digits => {
             if digits.len() != 11 || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -580,7 +596,8 @@ pub fn confirm_bar(
     vehicles: &Signal<Vec<Vehicle>>,
     confirm: &Signal<Option<Uuid>>,
 ) -> Option<Element> {
-    let uid = confirm.read().clone()?;
+    let opt = *confirm.read();
+    let uid = opt?;
     let name = vehicles
         .read()
         .iter()
@@ -618,7 +635,6 @@ pub async fn inject_style(style_ok: Signal<Option<bool>>, main_css: &Asset) {
     // The parameters are only read inside the wasm block below; on native
     // targets the block is cfg'd out, so this `let` re-binds them (keeping the
     // `mut`) and reads them to silence `unused_variables`/`unused_mut` there.
-    // On wasm the block re-borrows the same names and `mut` is what it needs.
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = (style_ok, main_css);
@@ -707,10 +723,12 @@ fn show_style_failure_banner(doc: &web_sys::Document) {
         let _ = body.append_child(&div);
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[allow(dead_code)]
     fn vehicle(plate: &str) -> Vehicle {
         let now = dasauto_core::Utc::now();
         Vehicle {
@@ -746,6 +764,15 @@ mod tests {
             created_at: now,
             updated_at: now,
         }
+    }
+
+    #[test]
+    fn money_str_formats_brl_with_thousands_separator() {
+        use crate::i18n;
+        assert_eq!(i18n::money_str(123_456), "R$ 1.234,56");
+        assert_eq!(i18n::money_str(0), "R$ 0,00");
+        assert_eq!(i18n::money_str(-99), "-R$ 0,99");
+        assert_eq!(i18n::money_str(1_000_000), "R$ 10.000,00");
     }
 
     #[test]
@@ -790,4 +817,286 @@ mod tests {
         );
         assert!(confirm_bar_text("").is_empty());
     }
+}
+
+/// Loads all documents for the signed-in user (RLS scopes it server-side);
+/// non-deleted rows replace the list signal.
+pub fn load_documents(
+    app: AppBackend,
+    mut documents: Signal<Vec<Document>>,
+    mut banner: Signal<Option<Banner>>,
+) {
+    let svc = app.expenses.clone(); // SupabaseClient implements all services
+    spawn(async move {
+        match DocumentService::list(svc.as_ref()).await {
+            Ok(rows) => {
+                documents.set(
+                    rows.into_iter()
+                        .filter(|d| d.deleted_at.is_none())
+                        .collect(),
+                );
+            }
+            Err(e) => {
+                banner.set(Some(Banner::SyncFailed(errors::repo_error_text(&e))));
+            }
+        }
+    });
+}
+
+/// Saves a new document (T2-2): client-generated id, then the list
+/// refreshes from Supabase so the new row shows up everywhere.
+#[allow(clippy::too_many_arguments)]
+pub fn save_document(
+    app: AppBackend,
+    mut form: DocumentForm,
+    profile: Signal<Option<Profile>>,
+    vehicles: Signal<Vec<Vehicle>>,
+    documents: Signal<Vec<Document>>,
+    banner: Signal<Option<Banner>>,
+) {
+    let name = form.name.read().trim().to_string();
+    let doc_type = (form.doc_type)();
+    let valid_from = form.valid_from.read().to_string();
+    let valid_until = form.valid_until.read().to_string();
+    form.error.set(None);
+
+    if name.is_empty() {
+        form.error.set(Some(i18n::DOC_ERR_NAME.to_string()));
+        return;
+    }
+    let valid_from = if valid_from.is_empty() {
+        None
+    } else {
+        match dasauto_core::NaiveDate::parse_from_str(&valid_from, "%Y-%m-%d") {
+            Ok(d) => Some(d),
+            Err(_) => {
+                form.error.set(Some(i18n::DOC_ERR_DATE.to_string()));
+                return;
+            }
+        }
+    };
+    let valid_until = if valid_until.is_empty() {
+        None
+    } else {
+        match dasauto_core::NaiveDate::parse_from_str(&valid_until, "%Y-%m-%d") {
+            Ok(d) => Some(d),
+            Err(_) => {
+                form.error.set(Some(i18n::DOC_ERR_DATE.to_string()));
+                return;
+            }
+        }
+    };
+    let Some(user_id) = profile.read().as_ref().and_then(|p| p.id.parse().ok()) else {
+        form.error
+            .set(Some(errors::session_gone_text().to_string()));
+        return;
+    };
+    let Some(first_vehicle) = vehicles.read().first().cloned() else {
+        form.error.set(Some(i18n::DOC_ERR_NO_VEHICLE.to_string()));
+        return;
+    };
+
+    form.busy.set(true);
+    let svc = app.expenses.clone();
+    let id = Uuid::new_v4();
+    spawn(async move {
+        let now = dasauto_core::Utc::now();
+        let document = Document {
+            id,
+            vehicle_id: first_vehicle.id,
+            user_id,
+            name,
+            doc_type,
+            storage_path: "documents/pending/".to_string(), // placeholder until upload
+            valid_from,
+            valid_until,
+            deleted_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        match DocumentService::create(svc.as_ref(), document).await {
+            Ok(_) => {
+                form.reset();
+                load_documents(app, documents, banner);
+            }
+            Err(e) => {
+                form.busy.set(false);
+                form.error.set(Some(errors::repo_error_text(&e)));
+            }
+        }
+    });
+}
+
+/// Uploads a document file (placeholder for T2-2 - full implementation needs file input handling).
+pub fn upload_document(
+    _app: AppBackend,
+    _form: DocumentForm,
+    _profile: Signal<Option<Profile>>,
+    _vehicles: Signal<Vec<Vehicle>>,
+    _documents: Signal<Vec<Document>>,
+    _banner: Signal<Option<Banner>>,
+) {
+    // TODO: Implement file upload to Supabase Storage
+    // This requires handling file input in the UI and uploading to the private bucket
+}
+
+/// Deletes a document and refreshes the list.
+pub fn delete_document(
+    app: AppBackend,
+    documents: Signal<Vec<Document>>,
+    banner: Signal<Option<Banner>>,
+    id: Uuid,
+) {
+    let svc = app.expenses.clone();
+    spawn(async move {
+        if DocumentService::remove(svc.as_ref(), id).await.is_ok() {
+            load_documents(app, documents, banner);
+        }
+    });
+}
+
+/// Loads all deadlines for the signed-in user (RLS scopes it server-side);
+/// non-deleted rows replace the list signal.
+pub fn load_deadlines(
+    app: AppBackend,
+    mut deadlines: Signal<Vec<Deadline>>,
+    mut banner: Signal<Option<Banner>>,
+) {
+    let svc = app.expenses.clone();
+    spawn(async move {
+        match DeadlineService::list(svc.as_ref()).await {
+            Ok(rows) => {
+                deadlines.set(
+                    rows.into_iter()
+                        .filter(|d| d.deleted_at.is_none())
+                        .collect(),
+                );
+            }
+            Err(e) => {
+                banner.set(Some(Banner::SyncFailed(errors::repo_error_text(&e))));
+            }
+        }
+    });
+}
+
+/// Saves a new deadline (T2-2): client-generated id, then the list
+/// refreshes from Supabase.
+#[allow(clippy::too_many_arguments)]
+pub fn save_deadline(
+    app: AppBackend,
+    mut form: AlertForm,
+    profile: Signal<Option<Profile>>,
+    vehicles: Signal<Vec<Vehicle>>,
+    deadlines: Signal<Vec<Deadline>>,
+    banner: Signal<Option<Banner>>,
+) {
+    let label = form.label.read().trim().to_string();
+    let kind = (form.kind)();
+    let due_on = form.due_on.read().to_string();
+    let deep_link = form.deep_link.read().trim().to_string();
+    form.error.set(None);
+
+    if label.is_empty() {
+        form.error.set(Some(i18n::ALT_ERR_LABEL.to_string()));
+        return;
+    }
+    let due_on = match dasauto_core::NaiveDate::parse_from_str(&due_on, "%Y-%m-%d") {
+        Ok(d) => d,
+        Err(_) => {
+            form.error.set(Some(i18n::ALT_ERR_DATE.to_string()));
+            return;
+        }
+    };
+    let deep_link = if deep_link.is_empty() {
+        None
+    } else {
+        Some(deep_link)
+    };
+    let Some(user_id) = profile.read().as_ref().and_then(|p| p.id.parse().ok()) else {
+        form.error
+            .set(Some(errors::session_gone_text().to_string()));
+        return;
+    };
+    let Some(first_vehicle) = vehicles.read().first().cloned() else {
+        form.error.set(Some(i18n::ALT_ERR_NO_VEHICLE.to_string()));
+        return;
+    };
+
+    form.busy.set(true);
+    let svc = app.expenses.clone();
+    let id = Uuid::new_v4();
+    spawn(async move {
+        let now = dasauto_core::Utc::now();
+        let deadline = Deadline {
+            id,
+            vehicle_id: first_vehicle.id,
+            user_id,
+            kind,
+            label,
+            due_on,
+            paid: false,
+            deep_link,
+            deleted_at: None,
+            created_at: now,
+            updated_at: now,
+        };
+        match DeadlineService::create(svc.as_ref(), deadline).await {
+            Ok(_) => {
+                form.reset();
+                load_deadlines(app, deadlines, banner);
+            }
+            Err(e) => {
+                form.busy.set(false);
+                form.error.set(Some(errors::repo_error_text(&e)));
+            }
+        }
+    });
+}
+
+/// Toggles a deadline's paid status (Pagar/Pago) and refreshes the list.
+pub fn toggle_deadline_paid(
+    app: AppBackend,
+    deadlines: Signal<Vec<Deadline>>,
+    banner: Signal<Option<Banner>>,
+    id: Uuid,
+) {
+    let svc = app.expenses.clone();
+    // Find the deadline to toggle
+    let deadline_to_toggle = deadlines.read().iter().find(|d| d.id == id).cloned();
+    if let Some(mut deadline) = deadline_to_toggle {
+        deadline.paid = !deadline.paid;
+        deadline.updated_at = dasauto_core::Utc::now();
+        spawn(async move {
+            if DeadlineService::update(svc.as_ref(), deadline)
+                .await
+                .is_ok()
+            {
+                load_deadlines(app, deadlines, banner);
+            }
+        });
+    }
+}
+
+/// Deletes a deadline and refreshes the list.
+pub fn delete_deadline(
+    app: AppBackend,
+    deadlines: Signal<Vec<Deadline>>,
+    banner: Signal<Option<Banner>>,
+    id: Uuid,
+) {
+    let svc = app.expenses.clone();
+    spawn(async move {
+        if DeadlineService::remove(svc.as_ref(), id).await.is_ok() {
+            load_deadlines(app, deadlines, banner);
+        }
+    });
+}
+
+#[test]
+fn confirm_bar_text_names_the_armed_vehicle() {
+    assert_eq!(
+        confirm_bar_text("VW Gol"),
+        format!("{} VW Gol?", i18n::HOME_REMOVE_Q)
+    );
+    assert!(confirm_bar_text("").is_empty());
 }

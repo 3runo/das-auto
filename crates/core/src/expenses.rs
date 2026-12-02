@@ -10,7 +10,7 @@
 
 use chrono::{Datelike, NaiveDate};
 
-use crate::entities::Expense;
+use crate::entities::{Expense, ExpenseCategory};
 
 /// A month as `(year, month)`, sortable.
 pub type Month = (i32, u32);
@@ -35,6 +35,8 @@ pub struct MonthSummary {
     /// `None` when the previous month had no spend (a delta against zero
     /// is meaningless — the UI shows a hint instead).
     pub delta_pct: Option<i32>,
+    /// Breakdown of expenses by category for the current month.
+    pub category_breakdown: std::collections::HashMap<ExpenseCategory, i64>,
 }
 
 /// Summarizes all non-deleted expenses for the month containing `now` and
@@ -43,13 +45,18 @@ pub fn month_summary(expenses: &[Expense], now: NaiveDate) -> MonthSummary {
     let current = (now.year(), now.month());
     let previous = previous_month(current.0, current.1);
     let (mut cur, mut prev) = (0_i64, 0_i64);
+    let mut category_breakdown = std::collections::HashMap::new();
+
     for e in expenses {
         if e.deleted_at.is_some() {
             continue;
         }
         let m = (e.occurred_on.year(), e.occurred_on.month());
         match m {
-            key if key == current => cur += e.amount_cents,
+            key if key == current => {
+                cur += e.amount_cents;
+                *category_breakdown.entry(e.category).or_insert(0) += e.amount_cents;
+            }
             key if key == previous => prev += e.amount_cents,
             _ => {}
         }
@@ -65,6 +72,7 @@ pub fn month_summary(expenses: &[Expense], now: NaiveDate) -> MonthSummary {
         previous_month: previous,
         previous_total_cents: prev,
         delta_pct,
+        category_breakdown,
     }
 }
 

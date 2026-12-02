@@ -2,11 +2,11 @@
 // No email, no confirmation link, no rate limit. Requires the owner to be an
 // admin (chicken-and-egg: you cannot self-promote). Run:
 //   node tests/admin_create_test_user.mjs
-const BASE = "BANANA";
-const SECRET = "Hidden";
-const ADMIN_USER = process.env.ADMIN_USER || "BANANA";
-const PW = process.env.ADMIN_PW || "BANANA";
-const email = process.env.BOB_EMAIL || "BANANA";
+const BASE = process.env.PROJECT_URL;
+const SECRET = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const ADMIN_USER = process.env.ADMIN_USER;
+const PW = process.env.ADMIN_PW;
+const email = process.env.BOB_EMAIL;
 
 async function req(method, url, { body, headers } = {}) {
   const res = await fetch(url, {
