@@ -644,6 +644,7 @@ pub fn confirm_bar(
         .find(|v| v.id == uid)
         .map(crate::state::vehicle_name)
         .unwrap_or_default();
+
     Some(rsx! {
         div { class: "confirm-bar",
             span { {confirm_bar_text(&name)} }

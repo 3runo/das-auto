@@ -76,17 +76,20 @@ pub fn AuthScreen(
                 p { class: "hint", {msg} }
             }
 
-            button {
-                class: "link",
-                onclick: move |_| on_switch.call(AuthMode::SignIn),
-                {i18n::AUTH_FORGOT_PASSWORD}
-            }
-            button {
-                class: "link",
-                onclick: move |_| {
-                    on_switch.call(if is_signin { AuthMode::SignUp } else { AuthMode::SignIn });
-                },
-                {if is_signin { {i18n::AUTH_SWITCH_TO_SIGNUP} } else { {i18n::AUTH_SWITCH_TO_SIGNIN} } }
+            div {
+                class: "flex align-center gap-3 p-4",
+                button {
+                    class: "link",
+                    onclick: move |_| on_switch.call(AuthMode::SignIn),
+                    {i18n::AUTH_FORGOT_PASSWORD}
+                }
+                button {
+                    class: "link",
+                    onclick: move |_| {
+                        on_switch.call(if is_signin { AuthMode::SignUp } else { AuthMode::SignIn });
+                    },
+                    {if is_signin { {i18n::AUTH_SWITCH_TO_SIGNUP} } else { {i18n::AUTH_SWITCH_TO_SIGNIN} } }
+                }
             }
         }
     }

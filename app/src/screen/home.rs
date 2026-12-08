@@ -75,7 +75,7 @@ pub fn HomeScreen(
     let alerts = evaluate(&deadlines(), dasauto_core::Local::now().date_naive());
 
     let content: Element = match active_tab() {
-        Tab::Home => home_tab(&vehicles, &expenses, &alerts, on_add, on_remove),
+        Tab::Home => HomeTab(&vehicles, &expenses, &alerts, on_add, on_remove),
         Tab::Expenses => expenses_tab(
             &expenses,
             expense_filter,
@@ -148,7 +148,10 @@ pub fn HomeScreen(
     }
 }
 
-fn home_tab(
+/// The Home tab (T2-1): Next-deadline card, Spending card, vehicle list, and
+/// an "Add vehicle" button.
+#[allow(non_snake_case)]
+fn HomeTab(
     vehicles: &dioxus::prelude::Signal<Vec<Vehicle>>,
     expenses: &dioxus::prelude::Signal<Vec<Expense>>,
     alerts: &[dasauto_core::alerts::Alert],

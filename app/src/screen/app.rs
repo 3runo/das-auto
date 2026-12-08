@@ -356,9 +356,11 @@ pub fn App() -> Element {
         document::Style {
             {main_css}
         }
+
         div { class: "card",
             h2 { {i18n::APP_TITLE} }
             p { class: "sub", {i18n::SUBTITLE} }
+
             if stage() == Stage::Booting {
                 p { class: "boot", {i18n::AUTH_LOADING} }
             }
