@@ -42,7 +42,7 @@ A mobile app (iOS + Android) for Brazilian vehicle owners that gives them a **di
 | UI framework | **Dioxus** (Rust), mobile target = native app wrapping a webview running WASM (`dx build --target ios/android`). Fallback if the mobile target proves unstable in the spike (T0-1): `dx build --target web` wrapped in Capacitor. |
 | App architecture | Rust workspace: `core` (domain logic, platform-agnostic, fully unit-testable), `net` (API clients behind traits), `app` (Dioxus UI + glue). |
 | Backend / DB | **Supabase** (Postgres + Auth + Storage + Realtime + Edge Functions). Auth providers: Email, Google (native); Apple deferred. |
-| Persistence | **Local-first**: `gloo-storage` (localStorage) as on-device cache in `core`-visible traits; Supabase is the source of truth; optimistic writes with a retry queue. |
+| Persistence | **Local-first**: `gloo-storage` (localStorage) as the on-device source of truth in `core`-visible traits; optimistic writes with a retry queue. (Supabase cloud sync deferred — see D5 revision; the live integration is not part of the MVP path.) |
 | Parts data | **Mercado Livre public search API** (`GET https://api.mercadolibre.com/sites/MLB/search?q=...`), called **from a Supabase Edge Function** (proxy + 60s cache), never directly from the app. |
 | Deadline data | **No DETRAN API** (none is public/self-service). User enters due dates once; app computes reminders and deep-links to the official state Detran page. |
 | Money | Integer centavos (`i64`), BRL, formatted only in UI. |
@@ -246,9 +246,9 @@ create table saved_parts_searches (
 - **Depends on:** T1-1 · **Estimate:** M
 
 **T1-3 Auth + vehicle registry + Home**
-- **Goal:** working Supabase auth (Email + Google), vehicle CRUD wired to Supabase with local cache, Home screen live.
-- **Do:** Supabase client in `net` (session in localStorage, auto-refresh); auth screens per §5.1; vehicle wizard + list per §5.6/§5.1; migrations applied (all tables + RLS policies from §4); Home cards showing real data (empty states when none).
-- **Acceptance:** sign-up → confirm → login → add 2 vehicles → logout → login restores data; RLS verified (a second test account cannot read the first's rows — documented in a manual-test note); all 4 screen states implemented; CI green.
+- **Goal:** auth (Email + Google) + vehicle registry + Home, working against the **local store** (offline-first; see D5 revision — the Supabase cloud integration is not part of the MVP path).
+- **Do:** auth screens per §5.1; vehicle wizard + list per §5.6/§5.1; persistence via the `LocalStore` (gloo-storage) + sync queue; Home cards showing real data (empty states when none).
+- **Acceptance:** sign-up → login → add 2 vehicles → logout → login restores data from the local store; all 4 screen states implemented; CI green. (No live-RLS verification step — see D5.)
 - **Depends on:** T1-2 · **Estimate:** L
 
 ### Phase 2 — Core features (parallelizable after T1-3: T2-1, T2-2, T2-4 independent of each other)
@@ -320,7 +320,6 @@ create table saved_parts_searches (
 | localStorage size limit for photos | Low | Photos upload to Storage; locally keep only small thumbnails (< 200KB). |
 | In-app-only reminders weak (no push) | High (accepted) | Explicit MVP scope (D8); phase-2 FCM/APNs via Capacitor/native bridge — home screen still shows via "open app" badge only post-push. |
 | pt-BR currency parsing bugs | Med | Dedicated `core::money` test suite with real-world fixtures. |
-| RLS misconfiguration leaks user data | Low | Migrations include RLS + a negative-access test in CI (T1-3). |
 
 ---
 

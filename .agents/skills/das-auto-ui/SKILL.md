@@ -15,7 +15,7 @@ metadata:
 
 The design system, the CSS delivery mechanism, and the verification gates for the Das Auto Dioxus app (`/Users/bruno/git/das-auto`). Canonical plan: `plan/ui-implementation.md`. Design language source of truth: `plan/plan.md §8`. Binding rules: `plan/rules.md` (esp. §7 UI rules, §1 gates, §4 architecture).
 
-This is a **single-codebase app**: `dx build --ios`/`--android` runs Rust *natively* inside WKWebView/Android WebView using the `dioxus-web` renderer behind a custom `dx` protocol origin (D9); `dx build --web` compiles wasm32. All three targets render the same `rsx!` tree, so **one CSS file** is the entire styling surface — there is no native UI layer to style separately.
+This is a **single-codebase app**: `dx build --ios`/`--android` compiles Rust **natively** (`aarch64-apple-ios-sim`, dioxus-desktop/wry, NOT wasm) inside WKWebView/Android WebView; `dx build --web` compiles wasm32 (dioxus-web). All three targets render the same `rsx!` tree, so **one CSS file** is the entire styling surface — there is no native UI layer to style separately.
 
 ## When to Use
 
@@ -30,20 +30,30 @@ This is a **single-codebase app**: `dx build --ios`/`--android` runs Rust *nativ
 
 ## Style injection (why + how, per target)
 
-`const MAIN_CSS: Asset = asset!("/assets/main.css")` compiles to `include_bytes!` + a `__ASSET` linker section (manganis macro, verified in `manganis-macro` source). Per target:
-
-- **Web (built):** verified (U1, 2026-11-30) that **nothing auto-injects** the stylesheet — the runtime `read_asset_bytes` port below is the **only** source on every target. The `[web.resource] style =` entry in `Dioxus.toml` emits a root-level `<link href="main.css">` that 404s in built output (the asset is copied to `public/assets/main-<hash>.css`), so it was removed in U1. (The old belief that "dioxus-web injects a hashed `<link>` at runtime" is **false** — no `main-<hash>` ref exists in the wasm and the favicon is never referenced anywhere in the bundle. That false belief is exactly what the reverted 2026-11-29 CSS commits relied on.)
-- **Web (dev server):** no manganis injection — the only reliable source is the runtime port below.
-- **iOS/Android:** the 0.7.10 dx app bundler ships `assets/` **empty** (verified: `DasAuto.app/assets/` has no files) and the `Asset` const is never read, so nothing styles the webview. The proven port (D9: PDFs via data-URL iframes in the same webview):
+The canonical mechanism (decision **D20**, 2026-12-08; supersedes D19): a `document::Style` component rendered once in the root rsx of `app/src/screen/app.rs`:
 
 ```rust
-// app/src/main.rs — #[cfg(target_arch = "wasm32")] use_effect at launch:
-//   1. dioxus::asset_resolver::read_asset_bytes(&MAIN_CSS).await
-//   2. on Ok: document head → createElement("style") → id="dasauto-styles" → textContent = String::from_utf8_lossy
-//   3. on Err: visible <div class="error">"estilos indisponíveis"</div> — never fail silently (root cause of the 2026-11-29 reverts)
+// app/src/screen/app.rs — top of the component:
+const MAIN_CSS_BYTES: &[u8] = include_bytes!("../../assets/main.css");
+// ...
+let main_css = use_memo(|| String::from_utf8_lossy(MAIN_CSS_BYTES).to_string());
+// in the root rsx (before the main content):
+document::Style { {main_css} }
 ```
 
-This makes mobile independent of the bundler entirely (bytes are embedded). **U1 (2026-11-30, decision D19) added a web-only fallback:** if the `read_asset_bytes` read fails (in a built web bundle the source path `/assets/main.css` 404s because the file is served under its hashed name) and the target is `web`, `inject_style` injects `<link rel=stylesheet href=MAIN_CSS>` (the resolver rewrites it to the hashed asset) and a `set_onerror` surfaces the visible banner if even that 404s. If a future dx/dioxus version ships `assets/` into the bundle AND the custom-protocol `<link href="/assets/main.css">` resolves in WKWebView, prefer that and delete the port — record as a new decision. **wasm-bindgen 0.2.130 gotcha:** `Closure::once`/`Closure::new` reject the `Rc`/non-`'static` `Signal` captures (new `ScopedClosure` API, no `into_ref`); use `Closure::once_into_js` (a self-deallocating JS `Function`) for one-shot handlers, and call `set_onload`/`set_onerror` on an `HtmlLinkElement` (downcast the `Element` via `JsCast`). web-sys features added: `HtmlHeadElement` + `HtmlLinkElement`; new deps `wasm-bindgen` + `js-sys` (both already transitive).
+`document::Style` → `dioxus_document::Style` → `Document::create_style` → `queue_effect` → `append_element_to_head` (web renderer) / `create_element_in_head` eval (native renderer) — the renderer's own head-injection path, **identical on every target**.
+
+**Critical facts (D20):**
+
+- **The native mobile target is NOT wasm.** `dx build --ios` produces a native `aarch64-apple-ios-sim` binary (dioxus-desktop/wry — the `mobile` feature maps to `dioxus_desktop::launch::launch`, confirmed in `dioxus-desktop/src/launch.rs`). A `#[cfg(target_arch = "wasm32")]`-gated injection compiles **out** of the iOS build — that was the actual bug behind the unstyled iOS app. Do NOT gate injection code on `target_arch = "wasm32"`; use the renderer-aware `document::Style`/`document()` path.
+- The bytes are `include_bytes!`-embedded, so the webview never depends on the dx bundler shipping the file (the dx 0.7.x mobile bundler ships an empty `assets/` dir — verified: `DasAuto.app/assets/` has no files). Do NOT re-add an `asset!` const for the CSS — nothing reads it.
+- The stylesheet is rendered by `document::Style` (which calls `document()` + `use_hook` once), so it is synchronous — do NOT move the injection behind a `spawn(async move { ... await ... })`: the 0.8-alpha runtime drops a spawned task before its first `await` (the same bug that forced the boot session restore synchronous).
+- **Web:** the canonical component inlines a `<style>` element (no `id`, no console 404s, no root-level `<link href="main.css">` — the `[web.resource] style =` entry in `Dioxus.toml` was removed for that reason and must not return). Verified 2026-12-08: one `<style>` element, `body` computed `rgb(244,246,248)`, `.primary` computed `rgb(31,111,235)`.
+- **iOS:** verified 2026-12-08 via `dx build --ios` → install → launch → screenshot (`plan/assets/u1-ios-styled.png`).
+- `web_sys` is no longer used for injection (it stays for `window`/`location` on the web/PKCE path). `wasm-bindgen`/`js-sys` direct deps were removed.
+- The D19 web-only `<link>` fallback, `actions::inject_style`, the `dasauto-styles` `id`, and the "estilos indisponíveis" banner were **deleted** — the canonical path surfaces errors via `tracing` in the renderer, not a banner.
+
+If a future dx/dioxus version ships a working bundled-asset path for mobile AND the custom-protocol `<link href="/assets/main.css">` resolves in WKWebView, prefer that and delete the port — record as a new decision.
 
 ## Design tokens (plan §8 — the only place colors/sizes live)
 
@@ -109,10 +119,10 @@ cargo test --all-targets
 cargo check -p dasauto-core -p dasauto-net --target wasm32-unknown-unknown
 
 # 1) WEB — dx build --web, serve target/dx/das-auto/debug/web/public, CDP:
-#    head #dasauto-styles exists with our css; getComputedStyle(body).backgroundColor == --bg;
+#    a <style> element with our css exists; getComputedStyle(body).backgroundColor == --bg;
 #    index.html has NO root main.css link; console: zero 404s/errors.
-# 2) IOS — dx build --ios (NO --device; D9 pitfall) → unzip -l DasAuto.app (expect assets/main*.css or embedded port) → simctl install/launch → screenshot styled.
-# 3) ANDROID — D16 three-step flow → unzip -l APK → emulator screenshot styled.
+# 2) IOS — dx build --ios (NO --device; D9 pitfall) → simctl install/launch → screenshot styled (assets/ stays empty — bytes are embedded, do not expect assets/main*.css).
+# 3) ANDROID — D16 three-step flow → emulator screenshot styled.
 
 dx build --web    # CI smoke (already in ci.yml)
 ```
@@ -121,19 +131,19 @@ Four-state rule (rules.md §7): every screen implements **loading (skeleton) / e
 
 ## Pitfalls
 
-- **Unstyled mobile build** = the original bug: bundler empty `assets/` + dead `Asset` const. If styling silently vanishes from iOS/Android after a refactor, check the `read_asset_bytes` port survived — do NOT "fix" by adding Tailwind/npm (rejected, see plan §8); do NOT rely on `Dioxus.toml style =` (web-only source, 404s in built output).
+- **Unstyled mobile build** = the actual original bug: the injection was `#[cfg(target_arch = "wasm32")]` (compiled out of the native iOS binary) AND spawned-async (dropped before first await). If styling silently vanishes from iOS/Android after a refactor, check the canonical `document::Style` component in the root rsx survived (do NOT hand-roll a `web_sys` port or re-add an `asset!` const — see D20). Do NOT "fix" by adding Tailwind/npm (rejected, see plan §8); do NOT rely on `Dioxus.toml style =` (web-only source, 404s in built output).
 - **Two diverged main.css files** (`app/assets/` vs `app/src/assets/`) after the 2026-11-29 revert — if both exist, delete the wrong one in the same PR; the `asset!` path decides which lives.
 - **0.8.0-alpha.3 rsx macros** (D14): props-in-match-arms and `Component{..}` outside rsx! fail on wasm32 only — the host build looks fine, so the wasm32 check is the real gate.
 - **dx 0.7.10 vs dioxus 0.8.0-alpha.3 mismatch** (D18): version-mismatch warnings are cosmetic; builds pass. Don't "fix" by upgrading.
 - **`-D warnings` on the app crate** (D17): ~94 UI warnings pre-exist (unused consts in test modules, `clone` on Copy, `too_many_arguments`). Gate for UI tasks = `clippy -p dasauto-core -p dasauto-net --all-targets -- -D warnings` + app builds; don't burn a task on app-crate warning cleanup unless explicitly asked.
 - **Unit tests: `Signal::new`/`rsx!`/`spawn` all panic outside a running Dioxus runtime** (0.8-alpha: `Runtime::current()` panics "Must be called from inside a Dioxus runtime"). The 0.8-alpha `Element` also has no `Display`. So tests of UI-ish helpers must avoid signals: extract a plain pure fn (e.g. `actions::confirm_bar_text`) and test that, not the rsx wrapper.
-- **Refactor gotcha (U2, 2026-12-01):** moving code out of `main.rs` into new modules silently drops `#[cfg(target_arch = "wasm32")]` gates — `web_sys`/`wasm-bindgen`/`js-sys` are wasm32-only deps in the app crate, so host-target `cargo check` (and `dx serve`) fail on any unguarded use (E0432/E0433). Also watch `use dasauto_core::money;` (a *module* import) vs `Money::` (a *struct* import) at call sites — `money::parse_input` is E0425 even if `Money::parse_input` exists. After any app-crate move, verify BOTH the host `cargo check` and the wasm32 check.
+- **Refactor gotcha (U2, 2026-12-01):** moving code out of `main.rs` into new modules silently drops `#[cfg(target_arch = "wasm32")]` gates — `web_sys` is a wasm32-only dep in the app crate (`wasm-bindgen`/`js-sys` were removed 2026-12-08), so host-target `cargo check` (and `dx serve`) fail on any unguarded use (E0432/E0433). Also watch `use dasauto_core::money;` (a *module* import) vs `Money::` (a *struct* import) at call sites — `money::parse_input` is E0425 even if `Money::parse_input` exists. After any app-crate move, verify BOTH the host `cargo check` and the wasm32 check. Do NOT add `target_arch = "wasm32"` gates to code that must run on the native mobile build — use renderer-aware `document::Style`/`document()` instead.
 - **Google Fonts `@import`** in dx's generated `index.html` is a runtime network dependency; offline users still get the fallback stack — acceptable for MVP, decision noted.
-- **Don't touch** `app/src/main.rs` boot-effect structure (synchronous session restore — main.rs:300-360 comment explains the 0.8-alpha drop-task hang; changing it re-breaks boot).
+- **Don't touch** `app/src/screen/app.rs` boot-effect structure (synchronous session restore — the comment explains the 0.8-alpha drop-task hang; changing it re-breaks boot). Same rule for any style-injection code: keep it synchronous; the `spawn`-drop bug applies to it too.
 
 ## Task index (full briefs in `plan/ui-implementation.md` §5)
 
-- **U1** mechanism proof — **DONE (2026-11-30)**: file move, `Dioxus.toml` fix, runtime `<style>` port + web `<link>` fallback; **web verified** (CDP: `#dasauto-styles` present, `body` bg = `--bg`, no banner — `plan/assets/u1-web-styled.png`); **D19 recorded**. **Remaining:** iOS + Android legs of the 3-target gate (`dx build --ios` → `unzip -l` → simctl screenshot; D16 Android flow → `unzip -l` APK → emulator screenshot) — need the simulator/emulator toolchain.
+- **U1** mechanism proof — **web + iOS DONE (2026-12-08, decision D20)**: file move, `Dioxus.toml` fix, canonical `document::Style` injection with embedded bytes (`include_bytes!`); **web verified** (CDP: `<style>` present, `body` bg = `--bg`, no banner — `plan/assets/u1-web-styled.png`); **iOS verified** (styled screenshot — `plan/assets/u1-ios-styled.png`); D19 superseded by D20. **Remaining:** Android leg (D16 three-step flow → `unzip -l` APK → emulator screenshot).
 - **U2** design system (rewrite `main.css` to the §8 token/component sheet; class renames in rsx; one component per repeating section; split `main.rs`).
 - **U3** four-state QA matrix across 3 targets.
 - **U4** store polish (dark tokens if trivial, perf, TAILWIND.md cleanup).

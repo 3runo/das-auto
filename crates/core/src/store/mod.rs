@@ -134,6 +134,12 @@ pub trait LocalStore: Send + Sync {
     /// Removes every key owned by this app (the `dasauto:` namespace).
     fn clear_all(&self) -> Result<(), StoreError>;
 
+    /// Lists every key under `prefix` (e.g. `dasauto:expenses:`). Used by
+    /// aggregation services to find all per-vehicle lists without a
+    /// vehicle registry. Implemented by every backend; the default is
+    /// unused (the raw primitives can't enumerate without a backend scan).
+    fn keys(&self, prefix: &str) -> Result<Vec<String>, StoreError>;
+
     // ── entities: vehicles (global list) ─────────────────────────────────
 
     fn list_vehicles(&self) -> Result<Vec<Vehicle>, StoreError> {
@@ -370,6 +376,17 @@ impl LocalStore for MemoryStore {
         // Only the app's own namespace (D13): other apps' keys must survive.
         map.retain(|key, _| !key.starts_with("dasauto:"));
         Ok(())
+    }
+
+    fn keys(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        let mut out: Vec<String> = self
+            .map()
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect();
+        out.sort();
+        Ok(out)
     }
 
     fn get_selected_vehicle(&self) -> Result<Option<Uuid>, StoreError> {

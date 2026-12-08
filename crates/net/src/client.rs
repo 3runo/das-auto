@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex};
 
 use dasauto_core::api::{
     AuthError, AuthService, BoxFuture, DeadlineService, DocumentService, ExpenseService, RepoError,
-    SignUpOutcome, VehicleService,
+    SavedPartsSearchService, SignUpOutcome, VehicleService,
 };
-use dasauto_core::entities::{Deadline, Document, Expense, Vehicle};
+use dasauto_core::entities::{Deadline, Document, Expense, SavedPartsSearch, Vehicle};
 use dasauto_core::session::{now_epoch_secs, Profile, Session};
 use dasauto_core::store::LocalStore;
 use serde::de::DeserializeOwned;
@@ -402,6 +402,24 @@ impl ExpenseService for SupabaseClient {
         })
     }
 
+    fn update(&self, expense: Expense) -> BoxFuture<'_, Result<Expense, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!("{}/rest/v1/expenses?id=eq.{}", self.base(), expense.id);
+            let resp = self
+                .http
+                .patch(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .header("Prefer", "return=representation")
+                .json(&expense_update_payload(&expense))
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+
     fn remove(&self, id: dasauto_core::Uuid) -> BoxFuture<'_, Result<(), RepoError>> {
         Box::pin(async move {
             let token = self.valid_token().await.map_err(RepoError::from)?;
@@ -580,6 +598,58 @@ impl DeadlineService for SupabaseClient {
     }
 }
 
+impl SavedPartsSearchService for SupabaseClient {
+    fn list(&self) -> BoxFuture<'_, Result<Vec<SavedPartsSearch>, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!(
+                "{}/rest/v1/saved_parts_searches?select=*&order=created_at.desc",
+                self.base()
+            );
+            let resp = self
+                .http
+                .get(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+
+    fn save(&self, search: SavedPartsSearch) -> BoxFuture<'_, Result<SavedPartsSearch, RepoError>> {
+        Box::pin(async move {
+            let token = self.valid_token().await.map_err(RepoError::from)?;
+            let url = format!("{}/rest/v1/saved_parts_searches", self.base());
+            let resp = self
+                .http
+                .post(url)
+                .header("apikey", &self.api_key)
+                .bearer_auth(&token)
+                .header("Prefer", "return=representation")
+                .json(&saved_parts_search_payload(&search))
+                .send()
+                .await
+                .map_err(|_| RepoError::Network)?;
+            read_json(resp).await
+        })
+    }
+}
+
+/// Extract the payload sent to PostgREST for a saved comparison.
+///
+/// `user_id` is intentionally omitted (server sets it from the JWT via
+/// trigger/RLS — rules.md §8); `created_at` is server-managed.
+fn saved_parts_search_payload(s: &SavedPartsSearch) -> Value {
+    json!({
+        "id": s.id,
+        "vehicle_id": s.vehicle_id,
+        "query": s.query,
+        "snapshot": s.snapshot,
+    })
+}
+
 /// Parse a 2xx JSON body, or a typed error otherwise.
 async fn read_json<T: DeserializeOwned + Send>(resp: reqwest::Response) -> Result<T, RepoError> {
     let status = resp.status().as_u16();
@@ -640,6 +710,14 @@ fn expense_payload(e: &Expense) -> Value {
         "location": e.location,
         "notes": e.notes,
     })
+}
+
+/// Payload for updating an expense (the "edit" flow): the editable columns
+/// plus `updated_at` (the LWW tie-break key, D15).
+fn expense_update_payload(e: &Expense) -> Value {
+    let mut payload = expense_payload(e);
+    payload["updated_at"] = json!(e.updated_at);
+    payload
 }
 
 /// Extract the payload sent to PostgREST for a document.

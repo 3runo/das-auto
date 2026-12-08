@@ -3,6 +3,9 @@ use dioxus::prelude::*;
 use dioxus::prelude::{use_hook, Signal};
 use std::sync::Arc;
 
+use dasauto_core::api::{
+    DeadlineService, DocumentService, ExpenseService, SavedPartsSearchService, VehicleService,
+};
 use dasauto_core::entities::ExpenseCategory;
 #[cfg(not(target_arch = "wasm32"))]
 use dasauto_core::store::MemoryStore;
@@ -10,7 +13,7 @@ use dasauto_core::store::{keys, LocalStore};
 use dasauto_core::sync::SyncQueue;
 use dasauto_core::vehicle_cache::VehicleCache;
 use dasauto_core::Local;
-use dasauto_net::{MLPartsClient, SupabaseClient};
+use dasauto_net::{LocalServices, MLPartsClient, SupabaseClient};
 
 /// Re-exported for the screens and actions that render session/vehicle data.
 pub use dasauto_core::session::Profile;
@@ -22,16 +25,22 @@ pub fn supabase_url() -> &'static str {
     option_env!("SUPABASE_URL").unwrap_or_default()
 }
 
-/// Concrete backend: real Supabase client + on-device stores.
+/// Concrete backend: Supabase client (when configured) + local store.
 ///
-/// `auth`, `vehicles` and `expenses` are the same client (GoTrue + PostgREST
-/// share the session); they are separate fields so the UI binds each
-/// service by name.
+/// When configured, `auth`/`vehicles`/`expenses`/`documents`/`deadlines`
+/// are the same client (GoTrue + PostgREST share the session). When
+/// unconfigured, the three data services point at [`LocalServices`] (the
+/// MVP path — offline-first against the local store, D5 revision);
+/// `vehicles` stays on the per-user `VehicleCache` (T1-3 design) — the
+/// cache is the app's source of truth and the background refresh re-reads
+/// it through the (inert) vehicle service.
 pub struct AppBackend {
     pub store: Arc<dyn LocalStore>,
     pub auth: Arc<SupabaseClient>,
-    pub vehicles: Arc<SupabaseClient>,
-    pub expenses: Arc<SupabaseClient>,
+    pub vehicles: Arc<dyn VehicleService>,
+    pub expenses: Arc<dyn ExpenseService>,
+    pub documents: Arc<dyn DocumentService>,
+    pub deadlines: Arc<dyn DeadlineService>,
     pub cache: Arc<VehicleCache>,
     pub configured: bool,
     /// Whether the on-device store already holds a persisted session
@@ -46,6 +55,7 @@ pub struct AppBackend {
     /// Mercado Livre parts proxy client (T2-4). `None` fn_url → every search
     /// returns `PartsError::Upstream` (mapped to a pt-BR banner by the UI).
     pub parts: Arc<MLPartsClient>,
+    pub saved_parts_searches: Arc<dyn SavedPartsSearchService>,
 }
 
 impl AppBackend {
@@ -66,8 +76,37 @@ impl AppBackend {
         } else {
             Arc::new(SupabaseClient::new(None, None, store.clone()))
         };
+        // Offline-first MVP path (D5 revision): with no Supabase config the
+        // data services read/write the local store. The app never blocks on
+        // the network in this mode — every write lands in the store first.
+        let local = Arc::new(LocalServices::new(store.clone()));
+        let vehicles: Arc<dyn VehicleService> = auth.clone();
+        let expenses: Arc<dyn ExpenseService> = if configured {
+            auth.clone()
+        } else {
+            local.clone()
+        };
+        let documents: Arc<dyn DocumentService> = if configured {
+            auth.clone()
+        } else {
+            local.clone()
+        };
+        let deadlines: Arc<dyn DeadlineService> = if configured {
+            auth.clone()
+        } else {
+            local.clone()
+        };
         let cache = Arc::new(VehicleCache::new(store.clone()));
-        let parts = Arc::new(MLPartsClient::new(if configured { Some(base_url.clone()) } else { None }));
+        let parts = Arc::new(MLPartsClient::new(if configured {
+            Some(base_url.clone())
+        } else {
+            None
+        }));
+        let saved_parts_searches: Arc<dyn SavedPartsSearchService> = if configured {
+            auth.clone()
+        } else {
+            local.clone()
+        };
         // Synchronous: the first paint must not wait on an async task
         // (the 0.8-alpha runtime drops a spawned task before its first `await`,
         // which froze the app on the splash for every persisted session). Only a
@@ -76,11 +115,14 @@ impl AppBackend {
         let selected_vehicle_id = Signal::new(store.get_selected_vehicle().unwrap_or(None));
         Self {
             store,
-            auth: auth.clone(),
-            vehicles: auth.clone(),
-            expenses: auth,
+            auth,
+            vehicles,
+            expenses,
+            documents,
+            deadlines,
             cache,
             parts,
+            saved_parts_searches,
             configured,
             saved_session_val: Signal::new(saved_session_val),
             selected_vehicle_id,
@@ -102,6 +144,8 @@ impl Clone for AppBackend {
             auth: self.auth.clone(),
             vehicles: self.vehicles.clone(),
             expenses: self.expenses.clone(),
+            documents: self.documents.clone(),
+            deadlines: self.deadlines.clone(),
             cache: self.cache.clone(),
             configured: self.configured,
             saved_session_val: self.saved_session_val,
@@ -110,6 +154,7 @@ impl Clone for AppBackend {
             publishable_key: self.publishable_key.clone(),
             sync_queue: self.sync_queue.clone(),
             parts: self.parts.clone(),
+            saved_parts_searches: self.saved_parts_searches.clone(),
         }
     }
 }
@@ -123,6 +168,9 @@ impl PartialEq for AppBackend {
             && Arc::ptr_eq(&self.auth, &other.auth)
             && Arc::ptr_eq(&self.vehicles, &other.vehicles)
             && Arc::ptr_eq(&self.expenses, &other.expenses)
+            && Arc::ptr_eq(&self.documents, &other.documents)
+            && Arc::ptr_eq(&self.deadlines, &other.deadlines)
+            && Arc::ptr_eq(&self.saved_parts_searches, &other.saved_parts_searches)
             && Arc::ptr_eq(&self.cache, &other.cache)
             && self.publishable_key == other.publishable_key
             && Arc::ptr_eq(&self.parts, &other.parts)
@@ -163,6 +211,8 @@ pub enum AuthMode {
 #[derive(Debug, Clone)]
 pub enum Banner {
     SyncFailed(String),
+    /// A non-error confirmation (e.g. "Comparação salva").
+    Info(String),
     #[allow(dead_code)]
     Unconfigured,
 }
@@ -216,6 +266,10 @@ pub struct ExpenseForm {
     pub date: dioxus::prelude::Signal<String>,
     pub odometer: dioxus::prelude::Signal<String>,
     pub location: dioxus::prelude::Signal<String>,
+    pub notes: dioxus::prelude::Signal<String>,
+    /// When `Some`, the form is in edit mode for this expense id (the save
+    /// action routes to `update` instead of `create`).
+    pub editing_id: dioxus::prelude::Signal<Option<Uuid>>,
     pub error: dioxus::prelude::Signal<Option<String>>,
     pub busy: dioxus::prelude::Signal<bool>,
 }
@@ -229,20 +283,43 @@ impl ExpenseForm {
             date: Signal::new(today_input()),
             odometer: Signal::new(String::new()),
             location: Signal::new(String::new()),
+            notes: Signal::new(String::new()),
+            editing_id: Signal::new(None),
             error: Signal::new(None),
             busy: Signal::new(false),
         }
     }
 
     /// Clears the fields but keeps the category; the date goes back to today.
+    /// Also exits edit mode (the caller re-arms it when editing).
     pub fn reset(&mut self) {
         self.title.set(String::new());
         self.amount.set(String::new());
         self.date.set(today_input());
         self.odometer.set(String::new());
         self.location.set(String::new());
+        self.notes.set(String::new());
+        self.editing_id.set(None);
         self.error.set(None);
         self.busy.set(false);
+    }
+
+    /// Populates the form from an existing expense (edit mode).
+    pub fn fill_from(&mut self, e: &dasauto_core::entities::Expense) {
+        self.category.set(e.category);
+        self.title.set(e.title.clone());
+        self.amount.set(format!(
+            "{},{:02}",
+            e.amount_cents / 100,
+            e.amount_cents % 100
+        ));
+        self.date.set(e.occurred_on.to_string());
+        self.odometer
+            .set(e.odometer_km.map(|km| km.to_string()).unwrap_or_default());
+        self.location.set(e.location.clone().unwrap_or_default());
+        self.notes.set(e.notes.clone().unwrap_or_default());
+        self.editing_id.set(Some(e.id));
+        self.error.set(None);
     }
 }
 

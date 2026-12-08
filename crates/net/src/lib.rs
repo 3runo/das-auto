@@ -7,6 +7,7 @@
 //! (rules.md §4).
 
 pub mod client;
+pub mod local;
 pub mod oauth;
 pub mod parts;
 
@@ -14,6 +15,7 @@ pub mod parts;
 pub mod store;
 
 pub use client::SupabaseClient;
+pub use local::LocalServices;
 pub use parts::MLPartsClient;
 
 #[cfg(test)]

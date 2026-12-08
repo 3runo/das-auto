@@ -10,7 +10,7 @@
 
 use std::future::Future;
 
-use crate::entities::{Deadline, Document, Expense, Vehicle};
+use crate::entities::{Deadline, Document, Expense, SavedPartsSearch, Vehicle};
 use crate::session::{Profile, Session};
 
 /// A boxed future — lets the trait stay object-safe (`Arc<dyn …>`).
@@ -161,6 +161,11 @@ pub trait ExpenseService: Send + Sync {
     /// Create an expense. The client pre-generates `id` (offline-ready).
     fn create(&self, expense: Expense) -> BoxFuture<'_, Result<Expense, RepoError>>;
 
+    /// Update an expense's metadata (title, amount, date, category,
+    /// notes, odometer, location) — plan §5.2 "edit". Last-write-wins by
+    /// `updated_at` (D15).
+    fn update(&self, expense: Expense) -> BoxFuture<'_, Result<Expense, RepoError>>;
+
     /// Delete an expense by id.
     fn remove(&self, id: uuid::Uuid) -> BoxFuture<'_, Result<(), RepoError>>;
 }
@@ -205,4 +210,15 @@ pub trait DeadlineService: Send + Sync {
 
     /// Delete a deadline by id (soft delete, D3).
     fn remove(&self, id: uuid::Uuid) -> BoxFuture<'_, Result<(), RepoError>>;
+}
+
+/// Saved comparison snapshots (plan.md §5.4, T2-4). One row per snapshot
+/// of a Mercado Livre search — the client writes the row (offline-ready);
+/// the MVP path reads/writes it via the local store (D5 revision).
+pub trait SavedPartsSearchService: Send + Sync {
+    /// All saved comparisons, newest first.
+    fn list(&self) -> BoxFuture<'_, Result<Vec<SavedPartsSearch>, RepoError>>;
+
+    /// Save a snapshot (upsert by id — last-write-wins, D15).
+    fn save(&self, search: SavedPartsSearch) -> BoxFuture<'_, Result<SavedPartsSearch, RepoError>>;
 }

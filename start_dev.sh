@@ -14,5 +14,5 @@ fi
 echo "Environment variables loaded. Navigating to app directory..."
 cd app
 
-echo "Starting dev server..."
-dx serve --web
+echo "Starting dev server (iOS)..."
+dx serve --ios

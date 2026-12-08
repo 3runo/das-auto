@@ -89,7 +89,11 @@ impl PartsSearchProvider for MLPartsClient {
                 return Err(PartsError::Upstream);
             }
             // A fresh cache entry short-circuits before any network await.
-            if let Some(cached) = cache.lock().ok().and_then(|c| c.get(&key).map(|(_, v)| v.clone())) {
+            if let Some(cached) = cache
+                .lock()
+                .ok()
+                .and_then(|c| c.get(&key).map(|(_, v)| v.clone()))
+            {
                 return Ok(cached);
             }
 
@@ -283,7 +287,10 @@ mod tests {
             percent_encode(q),
         );
         assert_eq!(clamped, 50);
-        assert!(url.contains("limit=50"), "clamped limit is in the URL: {url}");
+        assert!(
+            url.contains("limit=50"),
+            "clamped limit is in the URL: {url}"
+        );
         assert!(url.contains("%20"), "spaces are encoded: {url}");
         assert!(
             url.contains("%e2%80%94"),

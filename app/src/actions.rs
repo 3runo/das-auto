@@ -9,13 +9,12 @@
 //! never leak into UI modules).
 //!
 use dioxus::prelude::*;
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::JsCast;
 
 use dasauto_core::api::{
-    AuthService, DeadlineService, DocumentService, ExpenseService, RepoError, VehicleService,
+    AuthService, DeadlineService, DocumentService, ExpenseService, RepoError,
+    SavedPartsSearchService, VehicleService,
 };
-use dasauto_core::entities::{Deadline, Document, Expense, Vehicle};
+use dasauto_core::entities::{Deadline, Document, Expense, SavedPartsSearch, Vehicle};
 use dasauto_core::money::Money;
 use dasauto_core::parts::{PartsError, PartsSearchProvider};
 use dasauto_core::session::{Profile, Session};
@@ -50,11 +49,11 @@ pub fn enter_home(
     active_tab.set(Tab::Home);
     stage.set(Stage::Home);
 
-    let auth = backend.auth.clone();
+    let vehicles_svc = backend.vehicles.clone();
     let cache = backend.cache.clone();
     spawn(async move {
         syncing.set(true);
-        match VehicleService::list(auth.as_ref()).await {
+        match VehicleService::list(vehicles_svc.as_ref()).await {
             Ok(rows) => {
                 if cache.save(&user_id, &rows).is_err() {
                     // Refresh succeeded; persisting the cache failed. Rare;
@@ -372,6 +371,19 @@ pub fn wizard_save_vehicle(
     wiz.error.set(None);
     wiz.busy.set(true);
     let cache = backend.cache.clone();
+    // Offline-first (D5 revision): with no Supabase config the vehicle is
+    // saved to the per-user cache directly — the app never blocks on the
+    // network in this mode.
+    if !backend.configured {
+        let mut all = vehicles.read().clone();
+        all.push(vehicle.clone());
+        vehicles.set(all.clone());
+        let _ = cache.save(&uid.to_string(), &all);
+        wiz.reset();
+        stage.set(Stage::Home);
+        wiz.busy.set(false);
+        return;
+    }
     spawn(async move {
         match VehicleService::create(backend.vehicles.as_ref(), vehicle.clone()).await {
             Ok(v) => {
@@ -432,6 +444,8 @@ pub fn save_expense(
     let date = form.date.read().to_string();
     let odometer = form.odometer.read().trim().to_string();
     let location = form.location.read().trim().to_string();
+    let notes = form.notes.read().trim().to_string();
+    let editing_id = (form.editing_id)();
     form.error.set(None);
 
     if title.is_empty() {
@@ -455,6 +469,14 @@ pub fn save_expense(
             return;
         }
     };
+    // Plan §5.2: the date may be at most tomorrow (planned spend).
+    if !dasauto_core::expenses::is_valid_expense_date(
+        occurred_on,
+        dasauto_core::Local::now().date_naive(),
+    ) {
+        form.error.set(Some(i18n::EXP_ERR_DATE_FUTURE.to_string()));
+        return;
+    }
     let odometer_km = match odometer.as_str() {
         "" => None,
         s => match s.parse::<i32>() {
@@ -478,11 +500,13 @@ pub fn save_expense(
 
     form.busy.set(true);
     let svc = app.expenses.clone();
-    let id = Uuid::new_v4();
     spawn(async move {
         let now = dasauto_core::Utc::now();
+        // Edit mode: keep the original created_at, bump updated_at (D15).
+        let existing =
+            editing_id.and_then(|id| expenses.read().iter().find(|e| e.id == id).cloned());
         let expense = Expense {
-            id,
+            id: existing.as_ref().map(|e| e.id).unwrap_or_else(Uuid::new_v4),
             vehicle_id: first_vehicle.id,
             user_id,
             category,
@@ -495,12 +519,16 @@ pub fn save_expense(
             } else {
                 Some(location)
             },
-            notes: None,
+            notes: if notes.is_empty() { None } else { Some(notes) },
             deleted_at: None,
-            created_at: now,
+            created_at: existing.as_ref().map(|e| e.created_at).unwrap_or(now),
             updated_at: now,
         };
-        match ExpenseService::create(svc.as_ref(), expense).await {
+        let result = match existing {
+            Some(_) => ExpenseService::update(svc.as_ref(), expense).await,
+            None => ExpenseService::create(svc.as_ref(), expense).await,
+        };
+        match result {
             Ok(_) => {
                 form.reset();
                 load_expenses(app, expenses, banner);
@@ -513,6 +541,7 @@ pub fn save_expense(
     });
 }
 
+/// Pure validation for the expense form's date (plan §5.2: at most
 /// Deletes an expense and refreshes the list (confirm bar/toast land in T2-3;
 /// this build deletes straight away).
 pub fn delete_expense(
@@ -535,14 +564,24 @@ pub fn delete_expense(
 /// and the next home entry re-syncs the authoritative list. Kept as an action
 /// (not inlined in the component) so the "Remover veículo?" confirm flow stays
 /// in the business-logic layer (rules.md §4).
-pub fn vehicle_remove(app: AppBackend, mut vehicles: Signal<Vec<Vehicle>>, id: Uuid) {
+pub fn vehicle_remove(
+    app: AppBackend,
+    profile: Signal<Option<Profile>>,
+    mut vehicles: Signal<Vec<Vehicle>>,
+    id: Uuid,
+) {
     let new_list: Vec<Vehicle> = vehicles
         .read()
         .iter()
         .filter(|v| v.id != id)
         .cloned()
         .collect();
-    vehicles.set(new_list);
+    vehicles.set(new_list.clone());
+    // Offline-first: persist the filtered list to the per-user cache right
+    // away, so the vehicle doesn't reappear on the next home entry.
+    if let Some(uid) = profile.read().as_ref().map(|p| p.id.clone()) {
+        let _ = app.cache.save(&uid, &new_list);
+    }
     let svc = app.vehicles.clone();
     spawn(async move {
         let _ = VehicleService::remove(svc.as_ref(), id).await;
@@ -610,119 +649,6 @@ pub fn confirm_bar(
             span { {confirm_bar_text(&name)} }
         }
     })
-}
-
-/// Injects the canonical stylesheet into the running document (U1/D19).
-///
-/// Primary path: read the embedded bytes and inline a `<style>` element. This
-/// works on the mobile targets (wasm-in-webview, D9; the dx 0.7.x bundler ships
-/// an empty `assets/` dir, so a `<link>` would never resolve) and on the web
-/// dev server. If the read fails (built web bundle: the asset is served under a
-/// hashed filename, so the source path 404s) and we are on the web target,
-/// fall back to a `<link rel=stylesheet>` whose `href` the asset resolver
-/// rewrites to the bundled (hashed) asset.
-///
-/// Sets `style_ok` to `Some(true)` on success, `Some(false)` (plus a visible
-/// warning banner) if neither path works — never fail silently.
-///
-/// NOTE (U1 fix): this was originally `#[cfg(target_arch = "wasm32")]`, which
-/// made it vanish from the iOS *native* build (wasm-in-webview, D9) and left
-/// `App`'s boot effect calling a nonexistent function. It is now compiled for
-/// every target with `web`; `web_sys` is a wasm-only dependency, so on native
-/// targets `window()` is simply `None` and the function returns a `false`
-/// result (no styles, no crash).
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub async fn inject_style(style_ok: Signal<Option<bool>>, main_css: &Asset) {
-    // The parameters are only read inside the wasm block below; on native
-    // targets the block is cfg'd out, so this `let` re-binds them (keeping the
-    // `mut`) and reads them to silence `unused_variables`/`unused_mut` there.
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = (style_ok, main_css);
-    }
-    // Only a wasm target has a document to inject into (web dev server, built
-    // web, and the mobile wasm-in-webview targets). Native desktop is a
-    // no-op: the dioxus-web renderer never runs there.
-    #[cfg(target_arch = "wasm32")]
-    {
-        let mut style_ok = style_ok;
-        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-            style_ok.set(Some(false));
-            return;
-        };
-
-        // 1) Inline <style> from the embedded bytes (canonical mobile port).
-        let inlined = match dioxus::asset_resolver::read_asset_bytes(main_css).await {
-            Ok(bytes) => {
-                let css = String::from_utf8_lossy(&bytes).to_string();
-                if doc.get_element_by_id("dasauto-styles").is_none() {
-                    if let (Ok(el), Some(head)) = (doc.create_element("style"), doc.head()) {
-                        el.set_id("dasauto-styles");
-                        el.set_text_content(Some(&css));
-                        let _ = head.append_child(&el);
-                    }
-                }
-                true
-            }
-            Err(_) => false,
-        };
-
-        if inlined {
-            style_ok.set(Some(true));
-            return;
-        }
-
-        // 2) Web-only fallback: a <link> to the bundled (hashed) asset. The
-        //    `asset!` const's `href` is resolved by the CLI to the hashed path
-        //    in the built bundle. We verify the link actually loads via its
-        //    `onload`/`onerror` handlers (deterministic — no timer, no flake).
-        #[cfg(feature = "web")]
-        {
-            if doc.get_element_by_id("dasauto-css-link").is_none() {
-                let href = main_css.to_string();
-                if let (Ok(link), Some(head)) = (doc.create_element("link"), doc.head()) {
-                    link.set_id("dasauto-css-link");
-                    let _ = link.set_attribute("rel", "stylesheet");
-                    let _ = link.set_attribute("href", &href);
-                    let _ = head.append_child(&link);
-                    // `set_onerror` lives on `HtmlLinkElement`; the generic
-                    // `Element` must be downcast first. `Closure::once_into_js`
-                    // (wasm-bindgen 0.2.130) wraps a `FnOnce` in a JS `Function`
-                    // that self-deallocates on fire, so no `Rc`/`forget`
-                    // bookkeeping is needed.
-                    let link = link.unchecked_into::<web_sys::HtmlLinkElement>();
-                    let doc2 = doc.clone();
-                    let err =
-                        wasm_bindgen::closure::Closure::once_into_js(move |_ev: web_sys::Event| {
-                            show_style_failure_banner(&doc2);
-                        });
-                    link.set_onerror(Some(&err.unchecked_into::<js_sys::Function>()));
-                    return;
-                }
-            }
-        }
-
-        // Neither path worked: surface a visible warning (never fail silently).
-        style_ok.set(Some(false));
-        #[cfg(feature = "web")]
-        show_style_failure_banner(&doc);
-    }
-}
-
-/// A visible "styles failed to load" banner (U1) — the last-resort signal that
-/// the webview is unstyled.
-#[cfg(target_arch = "wasm32")]
-fn show_style_failure_banner(doc: &web_sys::Document) {
-    if let (Ok(div), Some(body)) = (doc.create_element("div"), doc.body()) {
-        div.set_id("dasauto-style-failure");
-        div.set_text_content(Some("Estilos indisponíveis — recarregue a página."));
-        // Inline fallback styles so the banner is visible even unstyled.
-        let _ = div.set_attribute(
-            "style",
-            "position:fixed;top:8px;left:8px;right:8px;z-index:9999;background:#dc2626;color:#fff;padding:10px 12px;border-radius:8px;font:14px sans-serif;",
-        );
-        let _ = body.append_child(&div);
-    }
 }
 
 #[cfg(test)]
@@ -827,7 +753,7 @@ pub fn load_documents(
     mut documents: Signal<Vec<Document>>,
     mut banner: Signal<Option<Banner>>,
 ) {
-    let svc = app.expenses.clone(); // SupabaseClient implements all services
+    let svc = app.documents.clone();
     spawn(async move {
         match DocumentService::list(svc.as_ref()).await {
             Ok(rows) => {
@@ -898,7 +824,7 @@ pub fn save_document(
     };
 
     form.busy.set(true);
-    let svc = app.expenses.clone();
+    let svc = app.documents.clone();
     let id = Uuid::new_v4();
     spawn(async move {
         let now = dasauto_core::Utc::now();
@@ -948,7 +874,7 @@ pub fn delete_document(
     banner: Signal<Option<Banner>>,
     id: Uuid,
 ) {
-    let svc = app.expenses.clone();
+    let svc = app.documents.clone();
     spawn(async move {
         if DocumentService::remove(svc.as_ref(), id).await.is_ok() {
             load_documents(app, documents, banner);
@@ -963,7 +889,7 @@ pub fn load_deadlines(
     mut deadlines: Signal<Vec<Deadline>>,
     mut banner: Signal<Option<Banner>>,
 ) {
-    let svc = app.expenses.clone();
+    let svc = app.deadlines.clone();
     spawn(async move {
         match DeadlineService::list(svc.as_ref()).await {
             Ok(rows) => {
@@ -1057,7 +983,7 @@ pub fn save_deadline(
     };
 
     form.busy.set(true);
-    let svc = app.expenses.clone();
+    let svc = app.deadlines.clone();
     let id = Uuid::new_v4();
     spawn(async move {
         let now = dasauto_core::Utc::now();
@@ -1094,7 +1020,7 @@ pub fn toggle_deadline_paid(
     banner: Signal<Option<Banner>>,
     id: Uuid,
 ) {
-    let svc = app.expenses.clone();
+    let svc = app.deadlines.clone();
     // Find the deadline to toggle
     let deadline_to_toggle = deadlines.read().iter().find(|d| d.id == id).cloned();
     if let Some(mut deadline) = deadline_to_toggle {
@@ -1118,7 +1044,7 @@ pub fn delete_deadline(
     banner: Signal<Option<Banner>>,
     id: Uuid,
 ) {
-    let svc = app.expenses.clone();
+    let svc = app.deadlines.clone();
     spawn(async move {
         if DeadlineService::remove(svc.as_ref(), id).await.is_ok() {
             load_deadlines(app, deadlines, banner);
@@ -1133,4 +1059,81 @@ fn confirm_bar_text_names_the_armed_vehicle() {
         format!("{} VW Gol?", i18n::HOME_REMOVE_Q)
     );
     assert!(confirm_bar_text("").is_empty());
+}
+
+/// Saves a comparison snapshot of the current results (plan §5.4, T2-4):
+/// the top-N results as JSON into `saved_parts_searches`. Returns the saved
+/// row, or an error string mapped to the form's error field by the caller.
+pub fn save_parts_search(
+    app: AppBackend,
+    results: Signal<Option<dasauto_core::parts::PartsSearch>>,
+    sort: Signal<dasauto_core::parts::ListingSort>,
+    saved_searches: Signal<Vec<SavedPartsSearch>>,
+    profile: Signal<Option<Profile>>,
+    vehicles: Signal<Vec<Vehicle>>,
+    mut banner: Signal<Option<Banner>>,
+) {
+    let Some(search) = results.read().clone() else {
+        banner.set(Some(Banner::SyncFailed(
+            i18n::PARTS_SAVE_NOTHING.to_string(),
+        )));
+        return;
+    };
+    let Some(user_id) = profile.read().as_ref().and_then(|p| p.id.parse().ok()) else {
+        banner.set(Some(Banner::SyncFailed(
+            errors::session_gone_text().to_string(),
+        )));
+        return;
+    };
+    let Some(vehicle) = vehicles.read().first().cloned() else {
+        banner.set(Some(Banner::SyncFailed(
+            i18n::PARTS_SAVE_NO_VEHICLE.to_string(),
+        )));
+        return;
+    };
+    // Snapshot the results exactly as the user sees them (client-side sort),
+    // capped at 10 — enough to compare later without bloating the store.
+    let sorted = dasauto_core::parts::sort_results(search.results.clone(), sort());
+    let snapshot = serde_json::json!({
+        "q": search.q,
+        "sort": format!("{:?}", sort()).to_lowercase(),
+        "results": sorted.iter().take(10).collect::<Vec<_>>(),
+    });
+    let row = SavedPartsSearch {
+        id: Uuid::new_v4(),
+        vehicle_id: vehicle.id,
+        user_id,
+        query: search.q,
+        snapshot,
+        created_at: dasauto_core::Utc::now(),
+    };
+    let svc = app.saved_parts_searches.clone();
+    spawn(async move {
+        match SavedPartsSearchService::save(svc.as_ref(), row).await {
+            Ok(_) => {
+                load_saved_parts_searches(app, saved_searches, banner);
+                banner.set(Some(Banner::Info(i18n::PARTS_SAVE_DONE.to_string())));
+            }
+            Err(e) => {
+                banner.set(Some(Banner::SyncFailed(errors::repo_error_text(&e))));
+            }
+        }
+    });
+}
+
+/// Loads the saved comparisons (newest first) into `saved_searches`.
+pub fn load_saved_parts_searches(
+    app: AppBackend,
+    mut saved_searches: Signal<Vec<SavedPartsSearch>>,
+    mut banner: Signal<Option<Banner>>,
+) {
+    let svc = app.saved_parts_searches.clone();
+    spawn(async move {
+        match SavedPartsSearchService::list(svc.as_ref()).await {
+            Ok(rows) => saved_searches.set(rows),
+            Err(e) => {
+                banner.set(Some(Banner::SyncFailed(errors::repo_error_text(&e))));
+            }
+        }
+    });
 }

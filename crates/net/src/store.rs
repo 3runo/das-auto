@@ -61,6 +61,17 @@ mod impl_ {
             }
             Ok(())
         }
+
+        fn keys(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+            let raw = LocalStorage::raw();
+            let len = raw.length().map_err(err)?;
+            let mut out: Vec<String> = (0..len)
+                .filter_map(|i| raw.key(i).map_err(err).ok().flatten())
+                .filter(|k| k.starts_with(prefix))
+                .collect();
+            out.sort();
+            Ok(out)
+        }
     }
 }
 

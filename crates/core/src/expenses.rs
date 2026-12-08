@@ -76,6 +76,13 @@ pub fn month_summary(expenses: &[Expense], now: NaiveDate) -> MonthSummary {
     }
 }
 
+/// Plan §5.2: an expense date may be at most tomorrow (planned spend).
+/// Pure and total — the caller maps the `false` to its own error message
+/// (pt-BR strings live in the app).
+pub fn is_valid_expense_date(occurred_on: NaiveDate, today: NaiveDate) -> bool {
+    occurred_on <= today + chrono::Duration::days(1)
+}
+
 /// Groups non-deleted expenses by month, newest month first; within a
 /// month, newest date first.
 pub fn group_by_month(expenses: &[Expense]) -> Vec<(Month, Vec<Expense>)> {
@@ -118,6 +125,25 @@ mod tests {
             created_at: Utc::now(),
             updated_at: Utc::now(),
         }
+    }
+
+    #[test]
+    fn expense_date_may_be_today_or_tomorrow_but_not_beyond() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        assert!(is_valid_expense_date(today, today));
+        assert!(is_valid_expense_date(
+            NaiveDate::from_ymd_opt(2026, 11, 21).unwrap(),
+            today
+        ));
+        assert!(!is_valid_expense_date(
+            NaiveDate::from_ymd_opt(2026, 11, 22).unwrap(),
+            today
+        ));
+        // Past dates are always allowed.
+        assert!(is_valid_expense_date(
+            NaiveDate::from_ymd_opt(2020, 1, 1).unwrap(),
+            today
+        ));
     }
 
     #[test]

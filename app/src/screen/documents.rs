@@ -94,18 +94,19 @@ fn DocumentFormCard(form: DocumentForm, on_save: Callback<()>, on_upload: Callba
     }
 }
 
-/// Computes the document status chip from `valid_until`.
+/// Computes the document status chip from `valid_until` (the comparison
+/// itself lives in `core::documents` — this is only the label mapping).
 fn doc_status_chip(valid_until: Option<dasauto_core::NaiveDate>) -> Option<Element> {
     let today = dasauto_core::Local::now().date_naive();
-    valid_until.map(|vu| {
-        let (label, class) = if vu < today {
-            (i18n::DOC_STATUS_EXPIRED, "chip expired")
-        } else if vu.signed_duration_since(today).num_days()
-            <= dasauto_core::documents::EXPIRY_WARNING_DAYS
-        {
-            (i18n::DOC_STATUS_EXPIRING, "chip expiring")
-        } else {
-            (i18n::DOC_STATUS_VALID, "chip valid")
+    dasauto_core::documents::doc_status(valid_until, today).map(|status| {
+        let (label, class) = match status {
+            dasauto_core::documents::DocStatus::Expired => {
+                (i18n::DOC_STATUS_EXPIRED, "chip expired")
+            }
+            dasauto_core::documents::DocStatus::ExpiringSoon => {
+                (i18n::DOC_STATUS_EXPIRING, "chip expiring")
+            }
+            dasauto_core::documents::DocStatus::Valid => (i18n::DOC_STATUS_VALID, "chip valid"),
         };
         rsx! { span { class: "{class}", {label} } }
     })
@@ -132,7 +133,7 @@ fn DocumentRow(document: Document, on_delete: Callback<Uuid>) -> Element {
             if let Some(vu) = document.valid_until {
                 span { class: "doc-date", {format!("até {}", vu.format("%d/%m/%Y"))} }
             }
-            button { class: "doc-del", title: "Excluir", onclick: move |_| on_delete.call(id), "✕" }
+            button { class: "doc-del", title: i18n::DOC_DELETE, onclick: move |_| on_delete.call(id), "✕" }
         }
     }
 }

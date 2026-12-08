@@ -16,12 +16,14 @@
 #[allow(dead_code)]
 const FAVICON: Asset = asset!("/assets/favicon.ico");
 
-/// The single canonical stylesheet (U1/D19). Read at launch and injected into
-/// a `<style>` element — this is what styles the UI on every target (see
-/// `actions::inject_style`). The `asset!` const embeds the bytes AND gives the
-/// CLI the path to bundle, so one const serves both.
-#[cfg_attr(not(feature = "web"), allow(unused))]
-const MAIN_CSS: Asset = asset!("/assets/main.css");
+/// The single canonical stylesheet, embedded at compile time (U1/D19, fixed
+/// 2026-12-08). The bytes are inlined into the binary, so the injection in
+/// `document::Style` (rendered in the root rsx) never depends on the dx bundler
+/// shipping the file (the dx 0.7.x mobile bundler ships an empty `assets/` dir
+/// — and the native mobile target is NOT wasm, so a wasm-only gate would compile
+/// the injection out on iOS). Do not re-add an `asset!` const for the CSS:
+/// nothing reads it, and the bundler ignores it.
+const MAIN_CSS_BYTES: &[u8] = include_bytes!("../../assets/main.css");
 
 use dioxus::prelude::*;
 
@@ -35,7 +37,7 @@ use crate::state::{
     Profile, Stage, Tab,
 };
 use dasauto_core::api::AuthService;
-use dasauto_core::entities::{Deadline, Document};
+use dasauto_core::entities::{Deadline, Document, ExpenseCategory};
 use dasauto_core::parts::PartsSearch;
 use dasauto_core::Uuid;
 
@@ -69,37 +71,31 @@ pub fn App() -> Element {
     let mut wiz = use_wizard();
     let mut remove_confirm = use_signal(|| None::<Uuid>);
     let expenses = use_signal(Vec::new);
+    let mut expense_filter = use_signal(|| None::<ExpenseCategory>);
     let expense_form = use_expense_form();
     let documents = use_signal(Vec::<Document>::new);
     let doc_form = use_document_form();
     let deadlines = use_signal(Vec::<Deadline>::new);
-    let alert_form = use_alert_form();
+    let mut alert_form = use_alert_form();
     let mut booted = use_signal(|| false);
     // Parts search state (T2-4)
     let parts_query = use_signal(String::new);
+    let parts_augmented = use_signal(|| true);
+    let mut parts_sort = use_signal(|| dasauto_core::parts::ListingSort::Relevance);
     let parts_results = use_signal(|| None::<PartsSearch>);
     let parts_loading = use_signal(|| false);
     let parts_error = use_signal(|| None::<String>);
+    let saved_searches = use_signal(Vec::new);
 
     // ---- stylesheet injection (U1) -----------------------------------------
-    // Never fail silently: if both delivery paths fail, `inject_style` shows a
-    // visible banner. Gated on `web` because the web is the only target with a
-    // `window`; on mobile (wasm-in-webview, D9) the same code path runs in the
-    // webview's own window.
-    #[cfg(feature = "web")]
-    {
-        let style_ok = use_signal(|| None::<bool>);
-        let main_css = &MAIN_CSS;
-        use_effect(move || {
-            if let Some(true) = style_ok() {
-                return;
-            }
-            let css = *main_css;
-            spawn(async move {
-                actions::inject_style(style_ok, &css).await;
-            });
-        });
-    }
+    // The canonical mechanism: a `document::Style` component rendered in the
+    // root rsx. It works identically on every target — web (wasm) AND the
+    // native mobile builds (dioxus-desktop/wry, which is what `dx build --ios`
+    // produces: NOT wasm). The bytes are embedded at compile time via
+    // `include_bytes!` (see `MAIN_CSS_BYTES`) so the webview never depends on
+    // the dx bundler shipping the file (the dx 0.7.x mobile bundler ships an
+    // empty `assets/` dir). Rendered via `use_memo` so the string is built once.
+    let main_css = use_memo(|| String::from_utf8_lossy(MAIN_CSS_BYTES).to_string());
 
     // ---- boot --------------------------------------------------------------
     // The restore path is the only async work on boot, and it is intentionally
@@ -184,12 +180,31 @@ pub fn App() -> Element {
     use_effect(move || {
         if stage() == Stage::Home && active_tab() == Tab::Alerts {
             actions::load_deadlines(backend(), deadlines, banner);
+            // DETRAN deep-link prefill (D7): seed the form with the vehicle's
+            // official Detran site. Only when the form is still fresh (untouched),
+            // so a user who cleared the link by hand is never re-prefilled.
+            let label_empty = alert_form.label.read().trim().is_empty();
+            let due_empty = alert_form.due_on.read().trim().is_empty();
+            let link_empty = alert_form.deep_link.read().trim().is_empty();
+            if label_empty && due_empty && link_empty {
+                if let Some(vehicle) = vehicles.read().first().cloned() {
+                    if let Some(url) = dasauto_core::detran_links::base_url(&vehicle.state_uo) {
+                        alert_form.deep_link.set(url.to_string());
+                    }
+                }
+            }
         }
     });
 
     // ---- parts: search when the user submits (T2-4) ----------------------
-    let on_parts_search = Callback::new(move |_| {
-        let q = parts_query.read().trim().to_string();
+    use_effect(move || {
+        if stage() == Stage::Home && active_tab() == Tab::Parts {
+            actions::load_saved_parts_searches(backend(), saved_searches, banner);
+        }
+    });
+
+    let on_parts_search = Callback::new(move |q: String| {
+        let q = q.trim().to_string();
         if q.is_empty() {
             return;
         }
@@ -199,6 +214,22 @@ pub fn App() -> Element {
             parts_results,
             parts_loading,
             parts_error,
+            banner,
+        );
+    });
+
+    let on_parts_sort = Callback::new(move |s: dasauto_core::parts::ListingSort| {
+        parts_sort.set(s);
+    });
+
+    let on_parts_save = Callback::new(move |_| {
+        actions::save_parts_search(
+            backend(),
+            parts_results,
+            parts_sort,
+            saved_searches,
+            profile,
+            vehicles,
             banner,
         );
     });
@@ -253,7 +284,7 @@ pub fn App() -> Element {
             return;
         };
         remove_confirm.set(None);
-        actions::vehicle_remove(backend(), vehicles, u);
+        actions::vehicle_remove(backend(), profile, vehicles, u);
     });
 
     let on_logout = Callback::new(move |_| {
@@ -277,7 +308,23 @@ pub fn App() -> Element {
     });
 
     let do_expense_delete = Callback::new(move |id: Uuid| {
+        // If the deleted expense was being edited, exit edit mode.
+        if (expense_form.editing_id)() == Some(id) {
+            let mut f = expense_form;
+            f.reset();
+        }
         actions::delete_expense(backend(), expenses, banner, id);
+    });
+
+    let do_expense_filter = Callback::new(move |cat: Option<ExpenseCategory>| {
+        expense_filter.set(cat);
+    });
+
+    let do_expense_edit = Callback::new(move |id: Uuid| {
+        if let Some(e) = expenses.read().iter().find(|e| e.id == id).cloned() {
+            let mut f = expense_form;
+            f.fill_from(&e);
+        }
     });
 
     let do_doc_save = Callback::new(move |_| {
@@ -306,6 +353,9 @@ pub fn App() -> Element {
 
     // ---- render -------------------------------------------------------------
     rsx! {
+        document::Style {
+            {main_css}
+        }
         div { class: "card",
             h2 { {i18n::APP_TITLE} }
             p { class: "sub", {i18n::SUBTITLE} }
@@ -342,8 +392,11 @@ pub fn App() -> Element {
                     on_confirm_remove: on_remove_confirm,
                     on_logout: on_logout,
                     expenses: expenses,
+                    expense_filter: expense_filter,
+                    on_expense_filter: do_expense_filter,
                     form: expense_form,
                     on_expense_save: do_expense_save,
+                    on_expense_edit: do_expense_edit,
                     on_expense_delete: do_expense_delete,
                     documents: documents,
                     doc_form: doc_form,
@@ -356,10 +409,15 @@ pub fn App() -> Element {
                     on_alert_toggle_paid: do_alert_toggle_paid,
                     on_alert_delete: do_alert_delete,
                     parts_query: parts_query,
+                    parts_augmented: parts_augmented,
+                    parts_sort: parts_sort,
                     parts_results: parts_results,
                     parts_loading: parts_loading,
                     parts_error: parts_error,
+                    saved_searches: saved_searches,
                     on_parts_search: on_parts_search,
+                    on_parts_sort: on_parts_sort,
+                    on_parts_save: on_parts_save,
                 }
             }
         }
