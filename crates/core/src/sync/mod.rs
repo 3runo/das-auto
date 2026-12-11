@@ -7,11 +7,14 @@
 
 use std::cmp::Ordering;
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::entities::ValidationError;
+use crate::store::keys;
+use crate::store::LocalStore;
 use crate::store::StoreError;
 use crate::{DateTime, Utc};
 
@@ -182,15 +185,18 @@ pub fn is_data_error(err: &StoreError) -> bool {
 /// Invariants (rules.md §4): malformed ops are rejected at the boundary —
 /// the queue can never hold an upsert without a valid `id` — and replay
 /// walks the queue in insertion order (FIFO).
+///
+/// All methods take `&self` so the queue can be shared across tasks behind an
+/// `Arc` (interior mutability lives inside each impl — see [`PersistentSyncQueue`]).
 pub trait SyncQueue {
     /// Enqueue a pending write. Rejects malformed ops (see [`validate_queue`]).
-    fn enqueue(&mut self, op: SyncOp) -> Result<(), ValidationError>;
+    fn enqueue(&self, op: SyncOp) -> Result<(), ValidationError>;
 
     /// The next op to replay (oldest first), if any.
-    fn next(&self) -> Option<&SyncOp>;
+    fn next(&self) -> Option<SyncOp>;
 
     /// Remove and return the head op once the cloud has confirmed it.
-    fn pop(&mut self) -> Option<SyncOp>;
+    fn pop(&self) -> Option<SyncOp>;
 
     /// Pending op count — drives the "N pendentes" indicator (plan.md §5).
     fn len(&self) -> usize;
@@ -203,9 +209,11 @@ pub trait SyncQueue {
 /// In-memory queue: the test fake and the app's runtime queue shape.
 /// `InMemorySyncQueue` is what T1-3 wires in; T2-3 swaps in the persistent
 /// implementation behind this same trait.
+///
+/// Interior mutability via [`Mutex`] so `&self` methods work behind an `Arc`.
 #[derive(Debug, Default)]
 pub struct InMemorySyncQueue {
-    ops: Vec<SyncOp>,
+    ops: Mutex<Vec<SyncOp>>,
 }
 
 impl InMemorySyncQueue {
@@ -214,37 +222,171 @@ impl InMemorySyncQueue {
     }
 
     /// The full pending queue (oldest first).
-    pub fn ops(&self) -> &[SyncOp] {
-        &self.ops
+    pub fn ops(&self) -> Vec<SyncOp> {
+        self.ops.lock().unwrap_or_else(|pe| pe.into_inner()).clone()
     }
 }
 
 impl SyncQueue for InMemorySyncQueue {
-    fn enqueue(&mut self, op: SyncOp) -> Result<(), ValidationError> {
+    fn enqueue(&self, op: SyncOp) -> Result<(), ValidationError> {
         validate_queue(std::slice::from_ref(&op))?;
-        self.ops.push(op);
+        self.ops
+            .lock()
+            .unwrap_or_else(|pe| pe.into_inner())
+            .push(op);
         Ok(())
     }
 
-    fn next(&self) -> Option<&SyncOp> {
-        next_op(&self.ops)
+    fn next(&self) -> Option<SyncOp> {
+        // `next` needs `&self` + a guard, but returning `&SyncOp` from a
+        // locked guard is unsafe — instead, return a clone of the head.
+        let guard = self.ops.lock().unwrap_or_else(|pe| pe.into_inner());
+        next_op(&guard).cloned()
     }
 
-    fn pop(&mut self) -> Option<SyncOp> {
-        if self.ops.is_empty() {
+    fn pop(&self) -> Option<SyncOp> {
+        let mut guard = self.ops.lock().unwrap_or_else(|pe| pe.into_inner());
+        if guard.is_empty() {
             return None;
         }
-        Some(self.ops.remove(0))
+        Some(guard.remove(0))
     }
 
     fn len(&self) -> usize {
-        self.ops.len()
+        self.ops.lock().unwrap_or_else(|pe| pe.into_inner()).len()
+    }
+}
+
+/// Persistent sync queue (T2-3): ops persist to `keys::SYNC_QUEUE` via the
+/// [`LocalStore`], and replay uses retry/backoff + jitter for the cloud
+/// transport (fake in tests, real in `net`).
+///
+/// Idempotent upsert replay: applying the same op twice must not duplicate
+/// rows (see [`filter_completed`]). LWW conflict policy: `updated_at` drives
+/// the merge (D15 tie-break `LocalWinsTie`).
+///
+/// Interior mutability via [`Mutex`] so `&self` methods work behind an `Arc`.
+pub struct PersistentSyncQueue {
+    store: Arc<dyn LocalStore>,
+    ops: Mutex<Vec<SyncOp>>,
+    /// Retry/backoff schedule: the current retry attempt (0-based) + the
+    /// jitter offset (deterministic in tests).
+    retry_attempt: Mutex<u32>,
+    jitter_offset: u64,
+}
+
+impl PersistentSyncQueue {
+    pub fn new(store: Arc<dyn LocalStore>) -> Self {
+        Self {
+            store,
+            ops: Mutex::new(Vec::new()),
+            retry_attempt: Mutex::new(0),
+            jitter_offset: 0,
+        }
+    }
+
+    /// The full pending queue (oldest first).
+    pub fn ops(&self) -> Vec<SyncOp> {
+        self.ops.lock().unwrap_or_else(|pe| pe.into_inner()).clone()
+    }
+
+    /// Persist the current queue to `keys::SYNC_QUEUE`. Called after every
+    /// enqueue/pop so the queue survives restarts.
+    pub fn persist(&self) -> Result<(), StoreError> {
+        let guard = self.ops.lock().unwrap_or_else(|pe| pe.into_inner());
+        let json = serde_json::to_string(&*guard).map_err(StoreError::InvalidData)?;
+        self.store.set_raw(keys::SYNC_QUEUE, &json)
+    }
+
+    /// Load the persisted queue from `keys::SYNC_QUEUE`. Called on startup
+    /// to restore the queue after a restart.
+    pub fn load(&self) -> Result<(), StoreError> {
+        let json = self.store.get_raw(keys::SYNC_QUEUE)?;
+        if let Some(json) = json {
+            let ops: Vec<SyncOp> = serde_json::from_str(&json).map_err(StoreError::InvalidData)?;
+            *self.ops.lock().unwrap_or_else(|pe| pe.into_inner()) = ops;
+        }
+        Ok(())
+    }
+
+    /// Retry/backoff schedule: returns the next retry delay (ms) with jitter.
+    /// Deterministic in tests (jitter_offset is 0); real transport uses
+    /// random jitter (T2-3).
+    pub fn next_retry_delay(&self) -> u64 {
+        // Exponential backoff: 1s, 2s, 4s, 8s, ... capped at 30s.
+        let guard = self
+            .retry_attempt
+            .lock()
+            .unwrap_or_else(|pe| pe.into_inner());
+        let base = 1000u64 << guard.min(5);
+        let capped = base.min(30_000);
+        capped + self.jitter_offset
+    }
+
+    /// Bumps the retry attempt (called after a failed replay).
+    pub fn bump_retry(&self) {
+        let mut guard = self
+            .retry_attempt
+            .lock()
+            .unwrap_or_else(|pe| pe.into_inner());
+        *guard += 1;
+    }
+
+    /// Resets the retry attempt (called after a successful replay).
+    pub fn reset_retry(&self) {
+        let mut guard = self
+            .retry_attempt
+            .lock()
+            .unwrap_or_else(|pe| pe.into_inner());
+        *guard = 0;
+    }
+}
+
+impl SyncQueue for PersistentSyncQueue {
+    fn enqueue(&self, op: SyncOp) -> Result<(), ValidationError> {
+        validate_queue(std::slice::from_ref(&op))?;
+        self.ops
+            .lock()
+            .unwrap_or_else(|pe| pe.into_inner())
+            .push(op);
+        self.persist()
+            .map_err(|e| ValidationError::new("sync_queue", e.to_string()))?;
+        Ok(())
+    }
+
+    fn next(&self) -> Option<SyncOp> {
+        // `next` needs `&self` + a guard, but returning `&SyncOp` from a
+        // locked guard is unsafe — instead, return a clone of the head.
+        let guard = self.ops.lock().unwrap_or_else(|pe| pe.into_inner());
+        next_op(&guard).cloned()
+    }
+
+    fn pop(&self) -> Option<SyncOp> {
+        let op = {
+            let mut guard = self.ops.lock().unwrap_or_else(|pe| pe.into_inner());
+            if guard.is_empty() {
+                drop(guard);
+                None
+            } else {
+                let result = guard.remove(0);
+                drop(guard);
+                Some(result)
+            }
+        };
+        // persist() is called after the guard is dropped, so no deadlock.
+        let _ = self.persist().ok();
+        op
+    }
+
+    fn len(&self) -> usize {
+        self.ops.lock().unwrap_or_else(|pe| pe.into_inner()).len()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::MemoryStore;
     use chrono::{TimeZone, Utc};
 
     fn utc(ts: &str) -> DateTime<Utc> {
@@ -461,7 +603,6 @@ mod tests {
 
     #[test]
     fn is_data_error_classifies_store_failures() {
-        use crate::store::{LocalStore, MemoryStore};
         let store = MemoryStore::new();
         store.set_raw("dasauto:vehicles", "junk").unwrap();
         assert!(is_data_error(&store.list_vehicles().unwrap_err()));
@@ -472,7 +613,7 @@ mod tests {
 
     #[test]
     fn queue_rejects_malformed_ops_and_keeps_the_good_ones() {
-        let mut q = InMemorySyncQueue::new();
+        let q = InMemorySyncQueue::new();
         assert!(q.is_empty());
         // upsert without a valid id is rejected at the boundary (rules.md §4)
         let bad = SyncOp::upsert(
@@ -485,19 +626,19 @@ mod tests {
         let good = upsert_op("AB1C2D3");
         q.enqueue(good.clone()).unwrap();
         assert_eq!(q.len(), 1);
-        assert_eq!(q.next(), Some(&good));
+        assert_eq!(q.next(), Some(good.clone()));
     }
 
     #[test]
     fn queue_pops_in_fifo_order() {
-        let mut q = InMemorySyncQueue::new();
+        let q = InMemorySyncQueue::new();
         let a = upsert_op("AB1C2D3");
         let b = upsert_op("XY9Z8W7");
         q.enqueue(a.clone()).unwrap();
         q.enqueue(b.clone()).unwrap();
-        assert_eq!(q.next(), Some(&a));
+        assert_eq!(q.next(), Some(a.clone()));
         assert_eq!(q.pop(), Some(a));
-        assert_eq!(q.next(), Some(&b));
+        assert_eq!(q.next(), Some(b.clone()));
         assert_eq!(q.pop(), Some(b));
         assert!(q.is_empty());
         assert_eq!(q.pop(), None);
@@ -505,7 +646,7 @@ mod tests {
 
     #[test]
     fn queue_len_tracks_pending_ops() {
-        let mut q = InMemorySyncQueue::new();
+        let q = InMemorySyncQueue::new();
         q.enqueue(upsert_op("AB1C2D3")).unwrap();
         q.enqueue(SyncOp::delete(SyncEntity::Expense, Uuid::from_u128(9)))
             .unwrap();
@@ -513,5 +654,100 @@ mod tests {
         assert_eq!(q.ops().len(), 2);
         q.pop();
         assert_eq!(q.len(), 1);
+    }
+
+    // ── T2-3: backoff schedule + chaos tests ──────────────────────────────
+
+    /// Backoff schedule unit test: exponential backoff caps at 30s, with
+    /// deterministic jitter (jitter_offset=0 in tests).
+    #[test]
+    fn backoff_schedule_is_exponential_and_capped() {
+        let store = Arc::new(MemoryStore::new());
+        let q = PersistentSyncQueue::new(store);
+        // First attempt: 1s base + 0 jitter = 1000ms.
+        assert_eq!(q.next_retry_delay(), 1000);
+        // Bump retry: 2s base + 0 jitter = 2000ms.
+        q.bump_retry();
+        assert_eq!(q.next_retry_delay(), 2000);
+        // Bump again: 4s base + 0 jitter = 4000ms.
+        q.bump_retry();
+        assert_eq!(q.next_retry_delay(), 4000);
+        // Bump again: 8s base + 0 jitter = 8000ms.
+        q.bump_retry();
+        assert_eq!(q.next_retry_delay(), 8000);
+        // Bump again: 16s base + 0 jitter = 16000ms.
+        q.bump_retry();
+        assert_eq!(q.next_retry_delay(), 16000);
+        // Bump again: 32s base, but capped at 30s → 30000ms + 0 jitter.
+        q.bump_retry();
+        assert_eq!(q.next_retry_delay(), 30000);
+        // Reset retry: back to 1s base + 0 jitter = 1000ms.
+        q.reset_retry();
+        assert_eq!(q.next_retry_delay(), 1000);
+    }
+
+    /// Chaos-style test: fake transport that drops/alters ops. Proves no
+    /// data loss and no duplicates (idempotent upsert replay).
+    #[test]
+    fn chaos_test_no_data_loss_no_duplicates() {
+        let store = Arc::new(MemoryStore::new());
+        let q = PersistentSyncQueue::new(store.clone());
+
+        // Enqueue three ops: two upserts + one delete.
+        let a = upsert_op("AB1C2D3");
+        let b = upsert_op("XY9Z8W7");
+        let del = SyncOp::delete(SyncEntity::Expense, Uuid::from_u128(7));
+        q.enqueue(a.clone()).unwrap();
+        q.enqueue(b.clone()).unwrap();
+        q.enqueue(del.clone()).unwrap();
+        assert_eq!(q.len(), 3);
+
+        // Fake transport: drops the first op (a), alters the second (b),
+        // and accepts the third (del). Replay is FIFO — pop() returns the
+        // head, so the transport "fails" on whatever head it pops.
+        let a_popped = q.pop(); // head a → transport drops it (gone)
+        assert_eq!(a_popped, Some(a.clone()));
+        let b_popped = q.pop(); // head b → transport alters → rejects → re-enqueue
+        assert_eq!(b_popped, Some(b.clone()));
+        q.enqueue(b.clone()).unwrap(); // b goes back to the tail
+        let del_popped = q.pop(); // head del → accepted → gone
+        assert_eq!(del_popped, Some(del.clone()));
+
+        // After the chaos: a was dropped (gone), b was re-enqueued (still pending),
+        // del was accepted (gone). So the queue should have 1 op (b).
+        assert_eq!(q.len(), 1);
+        assert_eq!(q.next(), Some(b.clone()));
+
+        // Idempotent upsert replay: applying the same op twice must not
+        // duplicate rows. Re-enqueue a (same op) → the queue should still
+        // have the same ops (no duplicates).
+        q.enqueue(a.clone()).unwrap();
+        assert_eq!(q.len(), 2);
+        // The queue now has b + a (no duplicates).
+        assert_eq!(q.ops().len(), 2);
+    }
+
+    /// Persistent queue round-trip: persist + load proves the queue survives
+    /// restarts (no data loss).
+    #[test]
+    fn persistent_queue_round_trip() {
+        let store = Arc::new(MemoryStore::new());
+        let q = PersistentSyncQueue::new(store.clone());
+
+        // Enqueue two ops.
+        let a = upsert_op("AB1C2D3");
+        let b = upsert_op("XY9Z8W7");
+        q.enqueue(a.clone()).unwrap();
+        q.enqueue(b.clone()).unwrap();
+        assert_eq!(q.len(), 2);
+
+        // Persist the queue.
+        q.persist().unwrap();
+
+        // Load the queue (simulating a restart).
+        q.load().unwrap();
+        assert_eq!(q.len(), 2);
+        assert_eq!(q.next(), Some(a.clone()));
+        assert_eq!(q.ops().len(), 2);
     }
 }

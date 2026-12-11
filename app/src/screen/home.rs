@@ -71,6 +71,7 @@ pub fn HomeScreen(
     on_parts_search: Callback<String>,
     on_parts_sort: Callback<dasauto_core::parts::ListingSort>,
     on_parts_save: Callback<()>,
+    pending: dioxus::prelude::Signal<usize>,
 ) -> Element {
     // Get selected vehicle for documents/alerts tabs
     let selected_vehicle = vehicles().first().cloned();
@@ -144,6 +145,10 @@ pub fn HomeScreen(
         nav { class: "tabs",
             if syncing() {
                 span { class: "syncing", {i18n::HOME_SYNCING} }
+            } else if pending() == 0 {
+                span { class: "synced", {i18n::HOME_SYNCED} }
+            } else {
+                span { class: "pending", {format!("{} pendentes", pending())} }
             }
             for t in Tab::ALL {
                 TabButton { tab: t, active: active_tab() == t, on_click: on_tab }

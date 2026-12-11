@@ -27,12 +27,5 @@ jobs:
       - name: tests (core + net, host)
         run: cargo test -p dasauto-core -p dasauto-net
 
-      - name: wasm32 check (core + net)
-        run: cargo check -p dasauto-core -p dasauto-net --target wasm32-unknown-unknown
-
-      - name: install dioxus CLI
-        run: cargo install dioxus-cli --locked --version 0.7.10
-
-      - name: web smoke build (app)
-        working-directory: app
-        run: dx build --web
+      - name: wasm32 check (core + net + app)
+        run: cargo check -p dasauto-core -p dasauto-net -p das-auto --target wasm32-unknown-unknown

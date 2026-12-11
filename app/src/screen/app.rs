@@ -420,6 +420,7 @@ pub fn App() -> Element {
                     on_parts_search: on_parts_search,
                     on_parts_sort: on_parts_sort,
                     on_parts_save: on_parts_save,
+                    pending: Signal::new(0),
                 }
             }
         }

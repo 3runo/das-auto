@@ -113,6 +113,12 @@ impl AppBackend {
         // persisted session needs the async restore path.
         let saved_session_val = matches!(store.get_raw(keys::SESSION), Ok(Some(_)));
         let selected_vehicle_id = Signal::new(store.get_selected_vehicle().unwrap_or(None));
+        // Build sync_queue before the Self initializer: store.clone() must run
+        // while store is still owned (the struct fields are evaluated in
+        // declaration order, and `store` is the first field — cloning it later
+        // would be a use-after-move).
+        let sync_queue: Arc<dyn SyncQueue> =
+            Arc::new(dasauto_core::sync::PersistentSyncQueue::new(store.clone()));
         Self {
             store,
             auth,
@@ -128,7 +134,7 @@ impl AppBackend {
             selected_vehicle_id,
             base_url,
             publishable_key,
-            sync_queue: Arc::new(dasauto_core::sync::InMemorySyncQueue::new()),
+            sync_queue,
         }
     }
 

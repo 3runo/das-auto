@@ -19,6 +19,7 @@ use dasauto_core::money::Money;
 use dasauto_core::parts::{PartsError, PartsSearchProvider};
 use dasauto_core::session::{Profile, Session};
 use dasauto_core::store::keys;
+use dasauto_core::sync::{SyncEntity, SyncOp};
 use dasauto_core::Uuid;
 
 use crate::errors;
@@ -387,6 +388,10 @@ pub fn wizard_save_vehicle(
     spawn(async move {
         match VehicleService::create(backend.vehicles.as_ref(), vehicle.clone()).await {
             Ok(v) => {
+                let row_json = serde_json::to_value(&v).expect("vehicle serialization");
+                let _ = backend
+                    .sync_queue
+                    .enqueue(SyncOp::upsert(SyncEntity::Vehicle, row_json));
                 let mut all = vehicles.read().clone();
                 all.push(v);
                 vehicles.set(all.clone());
@@ -524,6 +529,9 @@ pub fn save_expense(
             created_at: existing.as_ref().map(|e| e.created_at).unwrap_or(now),
             updated_at: now,
         };
+        // Serialize before the service call moves `expense`: the queue op
+        // needs the JSON row, and the entity is gone after the await.
+        let row_json = serde_json::to_value(&expense).expect("expense serialization");
         let result = match existing {
             Some(_) => ExpenseService::update(svc.as_ref(), expense).await,
             None => ExpenseService::create(svc.as_ref(), expense).await,
@@ -531,6 +539,9 @@ pub fn save_expense(
         match result {
             Ok(_) => {
                 form.reset();
+                let _ = app
+                    .sync_queue
+                    .enqueue(SyncOp::upsert(SyncEntity::Expense, row_json));
                 load_expenses(app, expenses, banner);
             }
             Err(e) => {
@@ -553,6 +564,9 @@ pub fn delete_expense(
     let svc = app.expenses.clone();
     spawn(async move {
         if ExpenseService::remove(svc.as_ref(), id).await.is_ok() {
+            let _ = app
+                .sync_queue
+                .enqueue(SyncOp::delete(SyncEntity::Expense, id));
             load_expenses(app, expenses, banner);
         }
     });
@@ -584,7 +598,11 @@ pub fn vehicle_remove(
     }
     let svc = app.vehicles.clone();
     spawn(async move {
-        let _ = VehicleService::remove(svc.as_ref(), id).await;
+        if VehicleService::remove(svc.as_ref(), id).await.is_ok() {
+            let _ = app
+                .sync_queue
+                .enqueue(SyncOp::delete(SyncEntity::Vehicle, id));
+        }
     });
 }
 
@@ -842,9 +860,13 @@ pub fn save_document(
             created_at: now,
             updated_at: now,
         };
+        let row_json = serde_json::to_value(&document).expect("document serialization");
         match DocumentService::create(svc.as_ref(), document).await {
             Ok(_) => {
                 form.reset();
+                let _ = app
+                    .sync_queue
+                    .enqueue(SyncOp::upsert(SyncEntity::Document, row_json));
                 load_documents(app, documents, banner);
             }
             Err(e) => {
@@ -878,6 +900,9 @@ pub fn delete_document(
     let svc = app.documents.clone();
     spawn(async move {
         if DocumentService::remove(svc.as_ref(), id).await.is_ok() {
+            let _ = app
+                .sync_queue
+                .enqueue(SyncOp::delete(SyncEntity::Document, id));
             load_documents(app, documents, banner);
         }
     });
@@ -1001,9 +1026,13 @@ pub fn save_deadline(
             created_at: now,
             updated_at: now,
         };
+        let row_json = serde_json::to_value(&deadline).expect("deadline serialization");
         match DeadlineService::create(svc.as_ref(), deadline).await {
             Ok(_) => {
                 form.reset();
+                let _ = app
+                    .sync_queue
+                    .enqueue(SyncOp::upsert(SyncEntity::Deadline, row_json));
                 load_deadlines(app, deadlines, banner);
             }
             Err(e) => {
@@ -1028,10 +1057,14 @@ pub fn toggle_deadline_paid(
         deadline.paid = !deadline.paid;
         deadline.updated_at = dasauto_core::Utc::now();
         spawn(async move {
+            let row_json = serde_json::to_value(&deadline).expect("deadline toggle serialization");
             if DeadlineService::update(svc.as_ref(), deadline)
                 .await
                 .is_ok()
             {
+                let _ = app
+                    .sync_queue
+                    .enqueue(SyncOp::upsert(SyncEntity::Deadline, row_json));
                 load_deadlines(app, deadlines, banner);
             }
         });
@@ -1048,6 +1081,9 @@ pub fn delete_deadline(
     let svc = app.deadlines.clone();
     spawn(async move {
         if DeadlineService::remove(svc.as_ref(), id).await.is_ok() {
+            let _ = app
+                .sync_queue
+                .enqueue(SyncOp::delete(SyncEntity::Deadline, id));
             load_deadlines(app, deadlines, banner);
         }
     });
@@ -1110,8 +1146,12 @@ pub fn save_parts_search(
     };
     let svc = app.saved_parts_searches.clone();
     spawn(async move {
+        let row_json = serde_json::to_value(&row).expect("saved parts search serialization");
         match SavedPartsSearchService::save(svc.as_ref(), row).await {
             Ok(_) => {
+                let _ = app
+                    .sync_queue
+                    .enqueue(SyncOp::upsert(SyncEntity::SavedPartsSearch, row_json));
                 load_saved_parts_searches(app, saved_searches, banner);
                 banner.set(Some(Banner::Info(i18n::PARTS_SAVE_DONE.to_string())));
             }
