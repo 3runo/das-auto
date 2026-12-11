@@ -19,7 +19,7 @@ If the task touches a Dioxus UI module, additionally verify the app builds for t
 - Every pure function (calculations, parsers, date/amount logic, query builders, state reducers) MUST have unit tests in the same module (`#[cfg(test)] mod tests`) or a sibling `tests/` file.
 - "Meaningful" means: test the behavior a user cares about, including **edge cases** (empty input, zero/negative amounts, month/year boundaries, leap years, zero/negative km) and **failure paths** (storage errors, API errors, malformed JSON).
 - For date/deadline logic, inject a clock (e.g. a `fn now() -> DateTime` trait or parameter) so tests are deterministic. Never call `Utc::now()` inside logic under test.
-- For external APIs (Mercado Livre, Supabase), define a thin trait boundary (e.g. `PartsSearchProvider`) and test the client logic against a fake. Never let unit tests hit the network.
+- For external APIs (Mercado Livre only, per D5 revision), define a thin trait boundary (e.g. `PartsSearchProvider`) and test the client logic against a fake. Never let unit tests hit the network. Supabase cloud access is phase-2.
 - Bug fixes require a regression test that fails on the old code and passes on the new code.
 - No `#[ignore]` without a `// TODO(owner): reason + date` comment.
 
@@ -37,7 +37,7 @@ If the task touches a Dioxus UI module, additionally verify the app builds for t
 
 - Rust workspace layout, single crate per responsibility (`app` = UI + glue, `core` = domain + logic with no UI or network imports, `net` = API clients behind traits).
 - `core` MUST be platform-agnostic: it must compile and its tests must run on `wasm32-unknown-unknown`. This is the single most important rule that keeps the whole test suite fast.
-- Networking and storage live behind traits in `core`; concrete implementations (Supabase client, gloo-storage, ML API client) live in `net`/`app`.
+- Networking and storage live behind traits in `core`; concrete implementations (gloo-storage, ML API client) live in `net`/`app`. The Supabase client is inert (D5 revision) — cloud sync is phase-2.
 - Keep components small: a Dioxus component with more than ~150 lines should be split; business logic never lives inside a component's `render` — it lives in `core` and is passed in.
 - No third-party dependency is added without a one-line justification in `decisions.md` (what it is, why, what was rejected).
 
@@ -69,6 +69,6 @@ A task is complete only when ALL hold:
 
 ## 8. Security Rules
 
-- Secrets (Supabase keys, ML tokens) live only in env vars / edge function env; never in the repo or the wasm bundle. The anon key is the only key that may appear in the client.
-- All Supabase access uses Postgres Row Level Security: the client must never be able to read another user's rows. Every table gets an RLS policy tested in a migration test.
+- Secrets (ML tokens) live only in env vars / edge function env; never in the repo or the wasm bundle. Supabase keys are phase-2 (D5 revision).
+- Supabase RLS (phase-2 per D5 revision): when cloud sync is implemented, the client must never be able to read another user's rows. Every table gets an RLS policy tested in a migration test.
 - User-uploaded documents: stored in a private bucket, served only via signed URLs scoped to the owning user.

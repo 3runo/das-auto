@@ -22,7 +22,7 @@ A mobile app (iOS + Android) for Brazilian vehicle owners that gives them a **di
 - Document vault (photos + PDFs: CRLV, insurance, etc.) with status chips and expiration tracking.
 - Deadline alerts engine (in-app alert center; OS push deferred — see D8).
 - Parts search & price comparison via Mercado Livre (search endpoint, proxied).
-- Local-first persistence with sync to cloud.
+- Local-first persistence (offline-first against `gloo-storage` — the local store is the MVP source of truth; cloud sync deferred to phase-2 per D5 revision).
 
 ### Out of scope (MVP)
 - OBD/hardware diagnostics of any kind.
@@ -41,45 +41,46 @@ A mobile app (iOS + Android) for Brazilian vehicle owners that gives them a **di
 |---|---|
 | UI framework | **Dioxus** (Rust), mobile target = native app wrapping a webview running WASM (`dx build --target ios/android`). Fallback if the mobile target proves unstable in the spike (T0-1): `dx build --target web` wrapped in Capacitor. |
 | App architecture | Rust workspace: `core` (domain logic, platform-agnostic, fully unit-testable), `net` (API clients behind traits), `app` (Dioxus UI + glue). |
-| Backend / DB | **Supabase** (Postgres + Auth + Storage + Realtime + Edge Functions). Auth providers: Email, Google (native); Apple deferred. |
+| Backend / DB | **Supabase removed from the MVP path (D5 revision)** — the app runs **offline-first against the local store (`gloo-storage`)** as the source of truth; `SupabaseClient` in `net` remains as an inert, unconfigured code path (returns `AuthError::Unconfigured`) until the phase-2 sync re-lands. Auth providers: Email/Google screens against the local store; Apple deferred (D6). |
 | Persistence | **Local-first**: `gloo-storage` (localStorage) as the on-device source of truth in `core`-visible traits; optimistic writes with a retry queue. (Supabase cloud sync deferred — see D5 revision; the live integration is not part of the MVP path.) |
-| Parts data | **Mercado Livre public search API** (`GET https://api.mercadolibre.com/sites/MLB/search?q=...`), called **from a Supabase Edge Function** (proxy + 60s cache), never directly from the app. |
+| Parts data | **Mercado Livre public search API** (`GET https://api.mercadolibre.com/sites/MLB/search?q=...`); the `ml-search` proxy endpoint (`GET /functions/v1/ml-search`) remains in code as an **inert/unconfigured path** — the actual proxy search is **blocked on the ML key** (owner handles) and is not shipped in the MVP; the client returns `PartsError::Upstream` when unconfigured. |
 | Deadline data | **No DETRAN API** (none is public/self-service). User enters due dates once; app computes reminders and deep-links to the official state Detran page. |
 | Money | Integer centavos (`i64`), BRL, formatted only in UI. |
 | Language | pt-BR only (MVP). |
-| Auth SDK | Supabase JS auth via wasm-bindgen (session in localStorage). |
+| Auth SDK | **Supabase auth removed per D5** — auth screens run against the local store (`gloo-storage`); the inert `SupabaseClient` returns `AuthError::Unconfigured` until the phase-2 sync re-lands. Session persists in `localStorage` (`dasauto:session`) via the local store. |
 
 ---
 
 ## 3. Architecture
 
 ```
-┌──────────────────────────  Mobile app (Dioxus)  ──────────────────────────┐
-│  UI components (app crate)   ←   state hooks / router                      │
-│        │  domain logic calls                                              │
-│  core crate: VehicleRepo, ExpenseService, AlertEngine, SyncQueue,         │
-│               PartsSearchProvider (trait)                                  │
-│        │  storage / net traits                                            │
-│  net crate: LocalStore (gloo-storage) · SupabaseClient · MLPartsClient    │
-└───────────────┬──────────────────────────────────┬─────────────────────────┘
-                │ HTTPS (anon key + JWT session)   │
-        ┌───────▼────────┐              ┌──────────▼──────────┐
-        │   Supabase     │              │ Supabase Edge Fn    │──► Mercado Livre
-        │ Postgres (RLS) │              │ ml-search proxy +   │     /sites/MLB/search
-        │ Auth (Email,   │              │ 60s cache           │
-        │ Google)        │              └─────────────────────┘
-        │ Storage (docs) │
-        └────────────────┘
+Plain-text diagram (D5, 2026-12-08): Supabase removed from the MVP path; the app is offline-first against `gloo-storage`.
+
+    Mobile app (Dioxus)
+    ────────────────────────────────────────────────
+    UI components (app crate) ← state hooks / router
+    domain logic calls
+    core crate: VehicleRepo, ExpenseService, AlertEngine, SyncQueue,
+    PartsSearchProvider (trait)
+    storage / net traits
+    net crate: LocalStore (gloo-storage) · SupabaseClient · MLPartsClient
+    (SupabaseClient and MLPartsClient are inert placeholders until phase-2 sync re-lands)
+
+    Local-only persistence path:
+    gloo-storage (localStorage) — no HTTPS, no cloud, no Supabase-backed sync.
+    The ML proxy search (`GET /functions/v1/ml-search`) is blocked on the ML key (owner handles) and is not shipped in the MVP.
 ```
 
 Key properties:
 - `core` compiles for `wasm32-unknown-unknown` and has the whole unit-test surface (rules.md §4).
-- The app must be **usable offline** (read cached data); writes queue locally and sync when back online.
-- The Mercado Livre proxy exists to (a) avoid CORS issues in the webview, (b) cache to respect rate limits (~2 req/s), (c) keep any ML token server-side.
+- The app must be **usable offline** (read cached data); writes queue locally; **cloud sync is deferred to phase-2** (no Supabase-backed sync in the MVP — D5 revision).
+- The `ml-search` proxy endpoint (`GET /functions/v1/ml-search`) and `SupabaseClient` remain in code as **inert/unconfigured placeholders** until the phase-2 sync re-lands; the actual proxy search is **blocked on the ML key** (owner handles) and is not shipped in the MVP. The endpoint exists to (a) avoid CORS issues in the webview, (b) cache to respect rate limits (~2 req/s), (c) keep any ML token server-side.
 
 ---
 
-## 4. Data Model (Supabase Postgres)
+## 4. Data Model (phase-2 Supabase Postgres reference)
+
+MVP (D5 revision): the entities live in the local store (`gloo-storage`); the schema below is the phase-2 Supabase Postgres reference, not the active MVP backend.
 
 All tables: `id uuid pk default gen_random_uuid()`, `created_at timestamptz default now()`. Every user-scoped table has `user_id uuid references auth.users` and an RLS policy `using (auth.uid() = user_id)`.
 
@@ -122,7 +123,7 @@ create table documents (
   name       text not null,           -- e.g. "CRLV 2025"
   doc_type   text not null check (doc_type in
               ('crlv','insurance','registration','warranty','other')),
-  storage_path text not null,         -- path in private Supabase Storage bucket
+  storage_path text not null,         -- path in the offline file vault (phase-2)
   valid_until date,                   -- nullable; drives expiry chip
   valid_from  date,
   deleted_at timestamptz
@@ -164,9 +165,9 @@ create table saved_parts_searches (
 
 ### 5.1 Auth & Onboarding
 - **Screens:** Splash → Auth (email form / "Entrar com Google") → Vehicle Wizard (required: make, model, year, plate, UF; optional: renavam, fuel) → Home.
-- Email flow: sign-up sends confirmation (Supabase default); error states for invalid email / already-registered / weak password surfaced in pt-BR.
-- Google flow: OAuth via Supabase; on callback, resume the wizard if the user is new.
-- Session persists across app launches (Supabase session in localStorage); logout on the Profile screen.
+- Email flow: sign-up writes the session locally (`gloo-storage` / `dasauto:session`); error states for invalid email / already-registered / weak password surfaced in pt-BR. Supabase auth removed per D5 — the inert `SupabaseClient` returns `AuthError::Unconfigured` until the phase-2 sync re-lands.
+- Google flow: OAuth handled against the local store; on callback, resume the wizard if the user is new.
+- Session persists across app launches via `localStorage` (`dasauto:session`) through the local store; logout on the Profile screen.
 - A user may have **0..n vehicles**; adding more is done from Home → "Adicionar veículo".
 
 ### 5.2 Expense Tracking
@@ -177,7 +178,7 @@ create table saved_parts_searches (
 - Currency parsing/formatting: one `core::money` module; tests for pt-BR parsing quirks (`"1.234,56"`, `"1234,5"`, `"1234"`, `"R$ 1.234,56"`) and formatting.
 
 ### 5.3 Documents & Deadlines
-- **Add document:** name, type (chips), validity window (optional), attach **photo (camera or gallery) or PDF**. File uploads go to a private Supabase Storage bucket `documents`; the app keeps the `storage_path` + a local thumbnail for the photo.
+- **Add document:** name, type (chips), validity window (optional), attach **photo (camera or gallery) or PDF**. File uploads are deferred to phase-2 (the offline file vault); `upload_document` is a no-op TODO in the MVP path (D5). The app keeps a local thumbnail for the photo.
 - **Status chips** (computed in `core`, tested): `Válido` (valid_until > today + 30d), `Expira em breve` (≤ 30d), `Vencido` (< today). Documents without `valid_until` show no chip.
 - **Deadlines screen:** the same dates that drive alerts (IPVA, licenciamento, insurance, other) with a "Pagar/Pago" toggle → sets `paid` and silences the alert; "Reabrir" reactivates.
 - **Detran deep link:** each deadline row has "Consultar no Detran" → opens the official site for the vehicle's UF (map of UFs → URLs in `core`, with unit tests for the table). No data is fetched (no public API — see D7).
@@ -188,11 +189,9 @@ create table saved_parts_searches (
 - **Results list (top 50 by relevance/price options):** title, price (BRL), shipping (grátis / R$ x / "Frete grátis" detection), seller nickname, listing link ("Ver no Mercado Livre" → external browser via the webview's URL-open hook).
 - **Sort toggles:** Relevância / Menor preço / Maior preço (client-side re-sort of the returned page; real server-side `sort` is a phase-2 enhancement of the proxy).
 - **Save comparison:** "Salvar comparação" snapshots the top-N results into `saved_parts_searches` for later comparison; saved list shown under the search.
-- **Proxy contract (Edge Function `ml-search`):**
-  - `GET /functions/v1/ml-search?q={query}&limit={n≤50}`
-  - Response: `{ results: [{id,title,price_cents: number|null,currency,shipping_free: bool, shipping_cost_cents: number|null, seller, permalink, published_date}], q: string, fetched_at: string }`
-  - 60s in-memory cache keyed by `(q, limit)`; on ML error → `502 {error: "upstream"}` and the client shows its error state.
-  - **ML price note:** the search endpoint returns `price` only for listings where the seller exposed it (varies by listing); the client must gracefully handle `price = null` ("Consultar").
+- **Proxy search is not shipped in the MVP (D5 revision):** the `ml-search` proxy endpoint (`GET /functions/v1/ml-search`) and `MLPartsClient` remain in code as inert/unconfigured placeholders; the actual proxy search is **blocked on the ML key** (owner handles) and is not part of the MVP path. `MLPartsClient` stays inert until the phase-2 sync re-lands.
+  - Contract kept for reference: `GET /functions/v1/ml-search?q={query}&limit={n≤50}`, response `{ results, q, fetched_at }`, 60s cache keyed by `(q, limit)`; on ML error → `502 {error: "upstream"}`.
+  - **ML price note:** the search endpoint returns `price` only for listings where the seller exposed it; the client must gracefully handle `price = null` ("Consultar").
   - The client never calls api.mercadolibre.com directly (CORS + rate limits + possible token changes).
 
 ### 5.5 Home (per vehicle)
@@ -255,13 +254,13 @@ create table saved_parts_searches (
 
 **T2-1 Expense tracking**
 - **Goal:** add/edit/delete expenses, monthly list, month summary, category filter — per §5.2.
-- **Do:** `core::expenses` aggregation service (pure: totals by month, delta, category breakdown) with the full edge-case test set; UI screens + BRL amount field (comma parsing via `core::money`); optimistic local write → sync queue → Supabase.
+- **Do:** `core::expenses` aggregation service (pure: totals by month, delta, category breakdown) with the full edge-case test set; UI screens + BRL amount field (comma parsing via `core::money`); optimistic local write → sync queue → flush to the local store (no Supabase-backed cloud sync in the MVP — D5 revision; cloud sync is phase-2).
 - **Acceptance:** all §5.2 behaviors; offline write works (queue grows, flushes when online); aggregation + money tests all present and green.
 - **Depends on:** T1-3 · **Estimate:** L
 
 **T2-2 Documents + deadlines + alert engine**
 - **Goal:** document upload/status, deadlines CRUD, alert center, Detran deep links — per §5.3.
-- **Do:** file/PDF upload flow to private Storage bucket (signed URL for download/view); `core::alerts::evaluate` pure function + severity tests (expired/7d/30d boundaries, multiple vehicles, paid silencing); `core::detran_links` UF table + tests; Documents and Alerts screens with all 4 states.
+- **Do:** photo/PDF attachments kept in the offline file vault (phase-2); `upload_document` is a no-op TODO in the MVP path (D5 revision); `core::alerts::evaluate` pure function + severity tests (expired/7d/30d boundaries, multiple vehicles, paid silencing); `core::detran_links` UF table + tests; Documents and Alerts screens with all 4 states.
 - **Acceptance:** upload photo and PDF, view both, chip states correct at ±1 day boundaries (tests prove this), toggle "Pago" silences alert, deep link opens the correct UF URL.
 - **Depends on:** T1-3 · **Estimate:** L
 
@@ -286,13 +285,13 @@ create table saved_parts_searches (
 
 **T3-2 Store packaging + metadata**
 - **Goal:** app ready for TestFlight / Play internal track.
-- **Do:** icons/splash, bundle ids, pt-BR store metadata (name, description, screenshots — generate from the app), privacy policy URL + privacy manifest (data collected: account email, vehicle info, user-entered expenses/docs; third parties: Supabase, Mercado Livre via proxy), permissions (camera for photos).
+- **Do:** icons/splash, bundle ids, pt-BR store metadata (name, description, screenshots — generate from the app), privacy policy URL + privacy manifest (data collected: account email, vehicle info, user-entered expenses/docs; third parties: none in the MVP path — Supabase and the ML proxy are phase-2, D5 revision), permissions (camera for photos).
 - **Acceptance:** builds install from the store artifacts; metadata drafted in `docs/store/`.
 - **Depends on:** T3-1 · **Estimate:** M
 
 **T3-3 Beta release + feedback loop**
 - **Goal:** 10–20 real users on TestFlight + Play internal track for 2 weeks.
-- **Do:** seed instructions (pt-BR), a feedback form (single Supabase table `feedback`), triage notes.
+- **Do:** seed instructions (pt-BR), a feedback form (single phase-2 Supabase table `feedback`), triage notes.
 - **Acceptance:** ≥ 10 installed; feedback collected; a prioritized bug list recorded in `progress.md`.
 - **Depends on:** T3-2 · **Estimate:** M (mostly waiting)
 
@@ -317,7 +316,7 @@ create table saved_parts_searches (
 | Dioxus mobile target immature for store release | Med | T0-1 is a hard gate; Capacitor-web fallback pre-planned (D9). |
 | Apple/Google store rejection of a webview app | Low-Med | Apps with embedded webviews ship on both stores; ensure native-feel, no web-only patterns; keep a fallback plan to re-host as PWA + install. |
 | Mercado Livre changes/blocks the public search API | Med | Proxy isolates it; degradation = "search unavailable" state; phase-2 alternatives (scraping-free: user-saved queries, 2º API partners) noted. |
-| localStorage size limit for photos | Low | Photos upload to Storage; locally keep only small thumbnails (< 200KB). |
+| localStorage size limit for photos | Low | Photos kept in the offline file vault (phase-2); locally keep only small thumbnails (< 200KB). |
 | In-app-only reminders weak (no push) | High (accepted) | Explicit MVP scope (D8); phase-2 FCM/APNs via Capacitor/native bridge — home screen still shows via "open app" badge only post-push. |
 | pt-BR currency parsing bugs | Med | Dedicated `core::money` test suite with real-world fixtures. |
 
@@ -325,7 +324,7 @@ create table saved_parts_searches (
 
 ## 10. Owner Confirmations (2026-11-05 — all open questions closed)
 
-1. **Backend: Supabase — confirmed.** D5 is now a fixed decision, not a default.
+1. **Backend: Supabase removed from the MVP path (D5 revision).** The app is offline-first against `gloo-storage`; `SupabaseClient` is an inert placeholder and cloud sync is deferred to phase-2.
 2. **Apple Sign-In deferred to phase 2 — confirmed** (D6).
 3. **MVP notifications: in-app alert center only, no OS push — confirmed** (D8).
 4. **Working title: "Das Auto"** (D13). Bundle id still needs the company/CNPJ from the owner before T3-2; candidate `com.<company>.dasauto`. Non-blocking until T3-2.
