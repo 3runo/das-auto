@@ -2,15 +2,13 @@
 
 Gestão de carros, documentos e despesas — local-first, Rust + Dioxus, backend Supabase.
 
-> Plano do projeto, progresso e decisões: [`plan/`](plan/).
-
 ## Workspace
 
-| Crate | Papel |
-|---|---|
+| Crate         | Papel                                                              |
+| ------------- | ------------------------------------------------------------------ |
 | `crates/core` | Domínio (dinheiro, placa, storage, regras) — pura, sem I/O, sem UI |
-| `crates/net` | Cliente Supabase (auth, CRUD, sync) — mockável |
-| `app` | UI Dioxus (mobile/web): shell de 5 abas, captura, PDF |
+| `crates/net`  | Cliente Supabase (auth, CRUD, sync) — mockável                     |
+| `app`         | UI Dioxus (mobile/web): shell de 5 abas, captura, PDF              |
 
 ## Desenvolvimento
 
